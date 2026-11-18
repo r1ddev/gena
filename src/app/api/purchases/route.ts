@@ -22,6 +22,12 @@ const purchaseBatchSchema = z.object({
   note: z.string().trim().max(2000).optional().default(""),
 });
 
+const purchaseBatchUpdateSchema = purchaseBatchSchema.extend({
+  lines: z.array(z.object({ id: z.string().uuid().optional(), productId: z.string().uuid(), orderedQuantity: positiveInteger, amountPaid: nonNegativeDecimal, note: z.string().trim().max(2000).optional() }))
+    .min(1)
+    .refine((lines) => new Set(lines.flatMap((line) => line.id ? [line.id] : [])).size === lines.filter((line) => line.id).length, "Одна позиция закупки не может быть указана дважды."),
+});
+
 const purchaseStatusSchema = z.object({ status: z.enum(purchaseStatusEnum.enumValues) });
 
 export async function GET(request: Request) {
@@ -121,7 +127,102 @@ export async function PATCH(request: Request) {
     const userId = await requireAuthenticatedMutation(request);
     const id = new URL(request.url).searchParams.get("id");
     if (!id || !z.string().uuid().safeParse(id).success) throw new Error("Не указан корректный идентификатор закупки.");
-    const body = await parseBody(request, z.union([purchaseSchema, purchaseStatusSchema]));
+    const body = await parseBody(request, z.union([purchaseBatchUpdateSchema, purchaseSchema, purchaseStatusSchema]));
+    if ("lines" in body) {
+      const updated = await db.transaction(async (tx) => {
+        const [target] = await tx.select().from(purchases).where(and(eq(purchases.id, id), eq(purchases.userId, userId))).limit(1);
+        if (!target) throw new Error("Закупка не найдена.");
+        const existingLines = target.batchId
+          ? await tx.select().from(purchases).where(and(eq(purchases.batchId, target.batchId), eq(purchases.userId, userId)))
+          : [target];
+        const existingById = new Map(existingLines.map((line) => [line.id, line]));
+        if (body.lines.some((line) => line.id && !existingById.has(line.id))) throw new Error("Позиция не относится к этой закупке.");
+
+        const productIds = [...new Set([...body.lines.map((line) => line.productId), ...existingLines.map((line) => line.productId)])];
+        const productRows = await tx.select({ id: products.id, sku: products.sku, title: products.title, offerId: productLinks.offerId, archived: products.archived })
+          .from(products).leftJoin(productLinks, and(eq(productLinks.productId, products.id), eq(productLinks.userId, userId)))
+          .where(and(inArray(products.id, productIds), eq(products.userId, userId)));
+        const productById = new Map(productRows.map((product) => [product.id, product]));
+        for (const line of body.lines) {
+          const product = productById.get(line.productId);
+          const existing = line.id ? existingById.get(line.id) : undefined;
+          if (!product || product.archived && existing?.productId !== line.productId) throw new Error("Выберите товары из текущего каталога.");
+        }
+
+        const existingIds = existingLines.map((line) => line.id);
+        const receiptRows = await tx.select({ id: purchaseReceipts.id, purchaseId: purchaseReceipts.purchaseId }).from(purchaseReceipts)
+          .where(and(eq(purchaseReceipts.userId, userId), inArray(purchaseReceipts.purchaseId, existingIds)));
+        const receiptCountByPurchase = new Map<string, number>();
+        const purchaseByReceipt = new Map<string, string>();
+        for (const receipt of receiptRows) {
+          receiptCountByPurchase.set(receipt.purchaseId, (receiptCountByPurchase.get(receipt.purchaseId) ?? 0) + 1);
+          purchaseByReceipt.set(receipt.id, receipt.purchaseId);
+        }
+        const receivedByPurchase = new Map<string, Decimal>();
+        if (receiptRows.length > 0) {
+          const receiptLineRows = await tx.select({ receiptId: purchaseReceiptLines.receiptId, quantity: purchaseReceiptLines.quantity }).from(purchaseReceiptLines)
+            .where(and(eq(purchaseReceiptLines.userId, userId), inArray(purchaseReceiptLines.receiptId, receiptRows.map((receipt) => receipt.id))));
+          for (const line of receiptLineRows) {
+            const purchaseId = purchaseByReceipt.get(line.receiptId);
+            if (purchaseId) receivedByPurchase.set(purchaseId, (receivedByPurchase.get(purchaseId) ?? new Decimal(0)).plus(line.quantity));
+          }
+        }
+
+        const requestedIds = new Set(body.lines.flatMap((line) => line.id ? [line.id] : []));
+        for (const existing of existingLines) {
+          if (requestedIds.has(existing.id)) continue;
+          if ((receiptCountByPurchase.get(existing.id) ?? 0) > 0) throw new Error("Нельзя убрать товар из закупки: по нему уже записана приёмка.");
+          if (!productById.has(existing.productId) || productById.get(existing.productId)?.archived) throw new Error("Закупка содержит товар вне текущего каталога. Сначала верните товар в каталог.");
+        }
+        for (const line of body.lines) {
+          const existing = line.id ? existingById.get(line.id) : undefined;
+          if (!existing) continue;
+          const received = receivedByPurchase.get(existing.id) ?? new Decimal(0);
+          if ((receiptCountByPurchase.get(existing.id) ?? 0) > 0 && existing.productId !== line.productId) throw new Error("Нельзя заменить товар в строке, по которой уже записана приёмка.");
+          if (received.greaterThan(line.orderedQuantity)) throw new Error("Количество в закупке нельзя уменьшить ниже уже принятого количества.");
+        }
+
+        const totalProductCost = body.lines.reduce((total, line) => total.plus(line.amountPaid), new Decimal(0));
+        if (new Decimal(body.additionalCost).greaterThan(0) && totalProductCost.isZero()) throw new Error("Добавьте стоимость хотя бы одного товара, чтобы распределить доставку и таможню пропорционально.");
+
+        let batchId = target.batchId;
+        if (batchId) {
+          const [batch] = await tx.update(purchaseBatches).set({ additionalCost: body.additionalCost })
+            .where(and(eq(purchaseBatches.id, batchId), eq(purchaseBatches.userId, userId))).returning({ id: purchaseBatches.id });
+          if (!batch) throw new Error("Закупка не найдена.");
+        } else {
+          const [batch] = await tx.insert(purchaseBatches).values({ userId, additionalCost: body.additionalCost }).returning({ id: purchaseBatches.id });
+          batchId = batch.id;
+        }
+
+        for (const existing of existingLines) {
+          if (!requestedIds.has(existing.id)) await tx.delete(purchases).where(and(eq(purchases.id, existing.id), eq(purchases.userId, userId)));
+        }
+        const saved: (typeof purchases.$inferSelect)[] = [];
+        for (const line of body.lines) {
+          const product = productById.get(line.productId)!;
+          const values = {
+            batchId,
+            productId: product.id,
+            purchasedAt: body.purchasedAt,
+            orderedQuantity: line.orderedQuantity,
+            amountPaid: line.amountPaid,
+            note: line.note ?? body.note,
+            productSkuSnapshot: product.offerId || product.sku,
+            productTitleSnapshot: product.title,
+          };
+          if (line.id) {
+            const [item] = await tx.update(purchases).set(values).where(and(eq(purchases.id, line.id), eq(purchases.userId, userId))).returning();
+            saved.push(item);
+          } else {
+            const [item] = await tx.insert(purchases).values({ userId, ...values }).returning();
+            saved.push(item);
+          }
+        }
+        return saved;
+      });
+      return Response.json({ items: updated });
+    }
     if ("status" in body) {
       const [existing] = await db.select({ productArchived: products.archived }).from(purchases)
         .innerJoin(products, and(eq(products.id, purchases.productId), eq(products.userId, userId))).where(and(eq(purchases.id, id), eq(purchases.userId, userId))).limit(1);

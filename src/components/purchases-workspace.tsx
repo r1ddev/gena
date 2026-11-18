@@ -145,10 +145,12 @@ export function PurchasesWorkspace() {
   const [busy, setBusy] = useState(false);
   const [purchaseFormOpen, setPurchaseFormOpen] = useState(false);
   const [purchaseDate, setPurchaseDate] = useState(localToday());
-  const [purchaseDraftLines, setPurchaseDraftLines] = useState<{ productId: string; quantity: string; amountPaid: string }[]>([{ productId: "", quantity: "", amountPaid: "" }]);
+  const [purchaseDraftLines, setPurchaseDraftLines] = useState<{ id?: string; productId: string; quantity: string; amountPaid: string; note?: string }[]>([{ productId: "", quantity: "", amountPaid: "" }]);
   const [additionalCost, setAdditionalCost] = useState("0");
   const [purchaseNote, setPurchaseNote] = useState("");
   const [purchaseFormError, setPurchaseFormError] = useState("");
+  const [editingPurchaseId, setEditingPurchaseId] = useState("");
+  const [purchaseNotesDiffer, setPurchaseNotesDiffer] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [receivedAt, setReceivedAt] = useState(localToday());
   const [lines, setLines] = useState<{ productId: string; quantity: string }[]>([]);
@@ -218,6 +220,44 @@ export function PurchasesWorkspace() {
   function updateHistorySort(key: string) {
     setHistorySort((current) => cycleTableSort(current, key));
     setHistoryPage(1);
+  }
+
+  function togglePurchaseForm() {
+    const open = !purchaseFormOpen;
+    setPurchaseFormOpen(open);
+    setEditingPurchaseId("");
+    setPurchaseNotesDiffer(false);
+    setPurchaseFormError("");
+    if (open) {
+      setPurchaseDate(localToday());
+      setPurchaseDraftLines([{ productId: "", quantity: "", amountPaid: "" }]);
+      setAdditionalCost("0");
+      setPurchaseNote("");
+    }
+  }
+
+  function editPurchaseBatch(purchase: JsonRecord) {
+    const id = getId(purchase);
+    if (!id) return;
+    const batchId = typeof purchase.batchId === "string" ? purchase.batchId : "";
+    const batchLines = batchId ? purchases.filter((line) => line.batchId === batchId) : [purchase];
+    const batchNotes = batchLines.map((line) => typeof line.note === "string" ? line.note : "");
+    const notesDiffer = new Set(batchNotes).size > 1;
+    setEditingPurchaseId(id);
+    setPurchaseDate(typeof purchase.purchasedAt === "string" ? purchase.purchasedAt.slice(0, 10) : localToday());
+    setAdditionalCost(String(purchase.batchAdditionalCost ?? "0"));
+    setPurchaseNote(notesDiffer ? "" : batchNotes[0] ?? "");
+    setPurchaseNotesDiffer(notesDiffer);
+    setPurchaseDraftLines(batchLines.map((line) => ({
+      id: getId(line) ?? undefined,
+      productId: typeof line.productId === "string" ? line.productId : "",
+      quantity: String(line.orderedQuantity ?? ""),
+      amountPaid: String(line.amountPaid ?? ""),
+      note: typeof line.note === "string" ? line.note : "",
+    })));
+    setPurchaseFormError("");
+    setPurchaseFormOpen(true);
+    requestAnimationFrame(() => document.getElementById("purchase-batch-form")?.scrollIntoView({ behavior: "smooth", block: "center" }));
   }
 
   function showPurchaseReceipts(purchase: JsonRecord) {
@@ -332,20 +372,22 @@ export function PurchasesWorkspace() {
     }
     setBusy(true);
     try {
-      await requestJson("/api/purchases", {
-        method: "POST",
+      await requestJson(editingPurchaseId ? `/api/purchases?id=${encodeURIComponent(editingPurchaseId)}` : "/api/purchases", {
+        method: editingPurchaseId ? "PATCH" : "POST",
         body: JSON.stringify({
           purchasedAt: purchaseDate,
           additionalCost,
           note: purchaseNote,
-          lines: purchaseDraftLines.map((line) => ({ productId: line.productId, orderedQuantity: Number(line.quantity), amountPaid: line.amountPaid })),
+          lines: purchaseDraftLines.map((line) => ({ ...(line.id ? { id: line.id } : {}), ...(line.note === undefined ? {} : { note: line.note }), productId: line.productId, orderedQuantity: Number(line.quantity), amountPaid: line.amountPaid })),
         }),
       });
       setPurchaseFormOpen(false);
+      setEditingPurchaseId("");
+      setPurchaseNotesDiffer(false);
       setPurchaseDate(localToday());
       setPurchaseDraftLines([{ productId: "", quantity: "", amountPaid: "" }]);
       setAdditionalCost("0"); setPurchaseNote("");
-      setSuccess("Закупка с позициями записана. Дополнительные расходы распределены между товарами.");
+      setSuccess(editingPurchaseId ? "Закупка изменена. Дополнительные расходы распределены между товарами." : "Закупка с позициями записана. Дополнительные расходы распределены между товарами.");
       setRefreshKey((value) => value + 1);
     } catch (reason) {
       setPurchaseFormError(reason instanceof Error ? reason.message : "Не удалось записать закупку.");
@@ -355,17 +397,17 @@ export function PurchasesWorkspace() {
   return <>
     {error && <div className="error-banner" role="alert"><AlertCircle size={15} />{error}</div>}
     {success && <div className="success-banner" role="status"><CheckCircle2 size={15} />{success}</div>}
-    <ResourcePage refreshKey={refreshKey} onMutation={() => setRefreshKey((value) => value + 1)} actions={<button type="button" className="button" onClick={() => { setPurchaseFormOpen((open) => !open); setPurchaseFormError(""); }}>{purchaseFormOpen ? <X size={15} /> : <Plus size={15} />}{purchaseFormOpen ? "Закрыть форму" : "Новая закупка"}</button>} beforeTable={purchaseFormOpen ? <section className="panel form-panel" aria-label="Новая закупка с несколькими товарами">
-      <div className="panel-head"><h2>Новая закупка</h2><span className="small-note">Поля со звёздочкой обязательны</span></div>
+    <ResourcePage refreshKey={refreshKey} onMutation={() => setRefreshKey((value) => value + 1)} actions={<button type="button" className="button" onClick={togglePurchaseForm}>{purchaseFormOpen ? <X size={15} /> : <Plus size={15} />}{purchaseFormOpen ? "Закрыть форму" : "Новая закупка"}</button>} beforeTable={purchaseFormOpen ? <section className="panel form-panel" id="purchase-batch-form" aria-label={editingPurchaseId ? "Редактирование закупки с несколькими товарами" : "Новая закупка с несколькими товарами"}>
+      <div className="panel-head"><h2>{editingPurchaseId ? "Редактирование закупки" : "Новая закупка"}</h2><span className="small-note">Поля со звёздочкой обязательны</span></div>
       <form className="panel-body" onSubmit={submitPurchaseBatch}>
         <div className="form-grid">
           <div className="field"><label htmlFor="purchase-batch-date">Дата закупки *</label><input id="purchase-batch-date" type="date" required value={purchaseDate} onChange={(event) => setPurchaseDate(event.target.value)} /></div>
           <div className="field"><label htmlFor="purchase-additional-cost">Доставка, таможня и другие расходы, ₽</label><input id="purchase-additional-cost" type="number" min="0" step="0.01" value={additionalCost} onChange={(event) => setAdditionalCost(event.target.value)} /></div>
-          <div className="field wide"><label htmlFor="purchase-batch-note">Комментарий к закупке</label><input id="purchase-batch-note" value={purchaseNote} onChange={(event) => setPurchaseNote(event.target.value)} /></div>
+          <div className="field wide"><label htmlFor="purchase-batch-note">Комментарий к закупке</label><input id="purchase-batch-note" value={purchaseNote} onChange={(event) => { const value = event.target.value; setPurchaseNote(value); setPurchaseNotesDiffer(false); if (editingPurchaseId) setPurchaseDraftLines((current) => current.map((line) => ({ ...line, note: value }))); }} />{purchaseNotesDiffer && <span className="form-help">Комментарии в строках различаются. Оставьте поле пустым, чтобы сохранить их отдельно; введите текст, чтобы заменить комментарии во всех строках.</span>}</div>
         </div>
         <div className="receipt-lines-editor purchase-batch-lines">
           <div className="receipt-lines-title"><strong>Товары в закупке</strong><button type="button" className="button secondary small" onClick={() => setPurchaseDraftLines((current) => [...current, { productId: "", quantity: "", amountPaid: "" }])}><Plus size={14} /> Добавить товар</button></div>
-          {purchaseDraftLines.map((line, index) => <div className="purchase-line-editor" key={`purchase-line-${index}`}>
+          {purchaseDraftLines.map((line, index) => <div className="purchase-line-editor" key={line.id ?? `purchase-line-${index}`}>
             <div className="field"><label htmlFor={`purchase-product-${index}`}>Товар *</label><ProductSelect id={`purchase-product-${index}`} required value={line.productId} products={catalogOptions} onChange={(productId) => setPurchaseDraftLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, productId } : item))} /></div>
             <div className="field"><label htmlFor={`purchase-quantity-${index}`}>Количество, шт. *</label><input id={`purchase-quantity-${index}`} type="number" min="1" step="1" required value={line.quantity} onChange={(event) => setPurchaseDraftLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: event.target.value } : item))} /></div>
             <div className="field"><label htmlFor={`purchase-line-amount-${index}`}>Стоимость позиции, ₽ *</label><input id={`purchase-line-amount-${index}`} type="number" min="0" step="0.01" required value={line.amountPaid} onChange={(event) => setPurchaseDraftLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, amountPaid: event.target.value } : item))} /></div>
@@ -376,7 +418,7 @@ export function PurchasesWorkspace() {
         </div>
         {purchaseFormError && <div className="error-banner" role="alert"><AlertCircle size={15} />{purchaseFormError}</div>}
         {catalog.length === 0 && <p className="form-help">Сначала добавьте товары в каталог.</p>}
-        <div className="form-actions"><button type="button" className="button secondary" onClick={() => setPurchaseFormOpen(false)}>Отмена</button><button className="button" disabled={busy || catalog.length === 0}>{busy ? "Сохраняем…" : "Записать закупку"}</button></div>
+        <div className="form-actions"><button type="button" className="button secondary" onClick={togglePurchaseForm}>Отмена</button><button className="button" disabled={busy || catalog.length === 0}>{busy ? "Сохраняем…" : editingPurchaseId ? "Сохранить изменения" : "Записать закупку"}</button></div>
       </form>
     </section> : null} config={{
       title: "Закупки", eyebrow: "Товары и себестоимость",
@@ -408,12 +450,12 @@ export function PurchasesWorkspace() {
         { key: "receiptStatus", label: "Приёмка", kind: "status" }, { key: "note", label: "Комментарий" },
       ],
       deleteUrl: (row) => typeof row.id === "string" ? `/api/purchases?id=${encodeURIComponent(row.id)}` : null,
-      editUrl: (row) => typeof row.id === "string" ? `/api/purchases?id=${encodeURIComponent(row.id)}` : null,
       emptyTitle: "Закупок пока нет", emptyDescription: "Создайте закупку. Приёмка сразу добавит товар на склад, а средняя себестоимость начнёт учитывать её после завершения закупки.",
     }} rowActions={(row) => {
       const completed = row.status === "completed";
       const receiptCount = Array.isArray(row.receipts) ? row.receipts.length : 0;
       return <>
+        <button type="button" className="icon-button" aria-label={`Редактировать закупку ${String(row.sku ?? "")}`} title="Редактировать закупку" disabled={busy} onClick={() => editPurchaseBatch(row)}><Pencil size={14} /></button>
         <button type="button" className="button secondary small" aria-label={`Показать приёмки закупки ${String(row.sku ?? "")}`} onClick={() => showPurchaseReceipts(row)}>Приёмки ({receiptCount})</button>
         <button type="button" className="button secondary small" disabled={busy} aria-label={`${completed ? "Возобновить" : "Завершить"} закупку`} onClick={() => void togglePurchaseStatus(row)}>{completed ? <><RotateCcw size={14} /> Возобновить</> : <><CheckCircle2 size={14} /> Завершить закупку</>}</button>
       </>;
