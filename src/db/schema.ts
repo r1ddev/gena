@@ -117,11 +117,23 @@ export const externalItems = pgTable(
   (table) => [uniqueIndex("external_items_user_external_key_unique_idx").on(table.userId, table.externalKey), index("external_items_user_disposition_idx").on(table.userId, table.disposition)],
 );
 
+export const purchaseBatches = pgTable(
+  "purchase_batches",
+  {
+    id: id(),
+    userId: userId(),
+    additionalCost: money("additional_cost").default("0.00"),
+    createdAt: createdAt(),
+  },
+  (table) => [index("purchase_batches_user_idx").on(table.userId)],
+);
+
 export const purchases = pgTable(
   "purchases",
   {
     id: id(),
     userId: userId(),
+    batchId: uuid("batch_id").references(() => purchaseBatches.id, { onDelete: "set null" }),
     productId: uuid("product_id").notNull(),
     productSkuSnapshot: text("product_sku_snapshot").notNull().default(""),
     productTitleSnapshot: text("product_title_snapshot").notNull().default(""),
@@ -133,7 +145,7 @@ export const purchases = pgTable(
     sourceKey: text("source_key"),
     createdAt: createdAt(),
   },
-  (table) => [index("purchases_product_date_idx").on(table.userId, table.productId, table.purchasedAt), uniqueIndex("purchases_user_source_key_unique_idx").on(table.userId, table.sourceKey)],
+  (table) => [index("purchases_product_date_idx").on(table.userId, table.productId, table.purchasedAt), index("purchases_batch_idx").on(table.userId, table.batchId), uniqueIndex("purchases_user_source_key_unique_idx").on(table.userId, table.sourceKey)],
 );
 
 export const purchaseReceipts = pgTable(

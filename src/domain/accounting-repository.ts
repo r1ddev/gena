@@ -14,6 +14,7 @@ import {
   postings,
   productLinks,
   products,
+  purchaseBatches,
   purchaseReceipts,
   purchaseReceiptLines,
   purchases,
@@ -23,6 +24,7 @@ import {
   supplyLines,
 } from "@/db/schema";
 import { calculateAccounting, hasAccountablePostingItems, type AccountingInput } from "./accounting";
+import { allocatePurchaseAdditionalCosts } from "./purchase-batch";
 import { calculateAddedCostHistoryByPosting } from "./added-cost-history";
 import type { AddedCostBreakdown, AddedCostHistoryOperation } from "./added-cost-history";
 import { resolveOzonReturnTimeline } from "@/ozon/return-status";
@@ -35,9 +37,10 @@ import { buildCatalogProductWhitelist, isCatalogProduct, isFinanceRowOutsideCata
 import { matchOzonCompensationReports } from "@/ozon/compensation";
 
 export async function getAccountingSnapshot(userId: string, now = new Date(), includeAddedCostRates = false, includeFullDailyTrend = false) {
-  const [productRows, purchaseRows, receiptRows, receiptLineRows, supplyRows, supplyLineRows, expenseRows, postingRows, postingItemRows, financeRows, compensationReports, returnRows, manualRows, ozonWriteoffRows, adjustmentRows, externalRows, payoutRows, settingsRows, catalogLinkRows] = await Promise.all([
+  const [productRows, purchaseRows, purchaseBatchRows, receiptRows, receiptLineRows, supplyRows, supplyLineRows, expenseRows, postingRows, postingItemRows, financeRows, compensationReports, returnRows, manualRows, ozonWriteoffRows, adjustmentRows, externalRows, payoutRows, settingsRows, catalogLinkRows] = await Promise.all([
     db.select().from(products).where(eq(products.userId, userId)),
     db.select().from(purchases).where(eq(purchases.userId, userId)),
+    db.select().from(purchaseBatches).where(eq(purchaseBatches.userId, userId)),
     db.select().from(purchaseReceipts).where(eq(purchaseReceipts.userId, userId)),
     db.select().from(purchaseReceiptLines).where(eq(purchaseReceiptLines.userId, userId)),
     db.select().from(supplies).where(eq(supplies.userId, userId)),
@@ -70,6 +73,8 @@ export async function getAccountingSnapshot(userId: string, now = new Date(), in
   const catalogPostingIds = new Set(catalogPostingItemRows.map((item) => item.postingId));
   const visibleProductRows = productRows.filter((product) => currentCatalogProductIds.has(product.id));
   const visiblePurchaseRows = purchaseRows.filter((purchase) => currentCatalogProductIds.has(purchase.productId));
+  const purchaseAdditionalCosts = allocatePurchaseAdditionalCosts(purchaseRows, purchaseBatchRows);
+  const effectivePurchaseAmount = (purchase: (typeof purchaseRows)[number]) => new Decimal(purchase.amountPaid).plus(purchaseAdditionalCosts.get(purchase.id)?.allocated ?? 0);
   const visiblePurchaseIds = new Set(visiblePurchaseRows.map((purchase) => purchase.id));
   const visibleReceiptRows = receiptRows.filter((receipt) => visiblePurchaseIds.has(receipt.purchaseId));
   const visibleReceiptIds = new Set(visibleReceiptRows.map((receipt) => receipt.id));
@@ -162,10 +167,10 @@ export async function getAccountingSnapshot(userId: string, now = new Date(), in
   for (const item of visiblePostingItemRows) itemsByPosting.set(item.postingId, [...(itemsByPosting.get(item.postingId) ?? []), item]);
   const accountingInput: AccountingInput = {
     products: visibleProductRows.map(({ id, sku, title }) => ({ id, sku, title })),
-    purchases: visiblePurchaseRows.map(({ id, amountPaid, productTitleSnapshot, productSkuSnapshot }) => ({
-      id,
-      amountPaid,
-      sourceLabel: productTitleSnapshot || productSkuSnapshot || "товар без названия",
+    purchases: visiblePurchaseRows.map((purchase) => ({
+      id: purchase.id,
+      amountPaid: effectivePurchaseAmount(purchase).toString(),
+      sourceLabel: purchase.productTitleSnapshot || purchase.productSkuSnapshot || "товар без названия",
     })),
     receipts: visibleReceiptLineRows.flatMap((line) => {
       const receipt = receiptById.get(line.receiptId);
@@ -173,7 +178,7 @@ export async function getAccountingSnapshot(userId: string, now = new Date(), in
       const purchase = purchaseById.get(receipt.purchaseId);
       const totalReceived = receivedQuantityByPurchase.get(receipt.purchaseId);
       if (!purchase || !totalReceived || totalReceived.isZero()) return [];
-      const unitCost = new Decimal(purchase.amountPaid).div(totalReceived).toString();
+      const unitCost = effectivePurchaseAmount(purchase).div(totalReceived).toString();
       const product = productById.get(line.productId);
       return [{
         productId: line.productId,
@@ -456,7 +461,7 @@ export async function getAccountingSnapshot(userId: string, now = new Date(), in
     payoutByCurrency.set(currencyCode, (payoutByCurrency.get(currencyCode) ?? new Decimal(0)).plus(payout.amount));
   }
   const payoutRoubles = payoutByCurrency.get("RUB") ?? new Decimal(0);
-  const purchaseOutflow = visiblePurchaseRows.reduce((total, purchase) => total.plus(purchase.amountPaid), new Decimal(0));
+  const purchaseOutflow = visiblePurchaseRows.reduce((total, purchase) => total.plus(effectivePurchaseAmount(purchase)), new Decimal(0));
   const effectiveExpenseRows = expenseRows.filter((expense) => Date.parse(`${expense.spentAt}T00:00:00.000Z`) <= now.getTime());
   const manualExpenseOutflow = effectiveExpenseRows.reduce((total, expense) => total.plus(expense.amount), new Decimal(0));
   const settingsRow = settingsRows[0];

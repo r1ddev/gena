@@ -37,6 +37,7 @@ function purchaseSearchText(purchase: JsonRecord): string {
     formatPurchaseQuantity(purchase.receivedQuantity),
     formatPurchaseQuantity(purchase.expectedQuantity),
     formatPurchaseAmount(purchase.amountPaid),
+    formatPurchaseAmount(purchase.allocatedAdditionalCost),
   ].join(" ");
   return normalizePurchaseSearch(`${JSON.stringify(purchase)} ${localizedValues}`);
 }
@@ -123,7 +124,7 @@ function PurchasePicker({
           >
             <span className="purchase-picker-option-title">Артикул <ProductArticle identifier={article} productId={typeof purchase.productId === "string" ? purchase.productId : null} fallback={purchase} stopClickPropagation /></span>
             <span className="purchase-picker-option-details">
-              {formatPurchaseDate(purchase.purchasedAt)} · заказано {formatPurchaseQuantity(purchase.orderedQuantity)} · принято {formatPurchaseQuantity(purchase.receivedQuantity)} · ожидается {formatPurchaseQuantity(purchase.expectedQuantity)} шт. · оплачено {formatPurchaseAmount(purchase.amountPaid)} ₽
+              {formatPurchaseDate(purchase.purchasedAt)} · заказано {formatPurchaseQuantity(purchase.orderedQuantity)} · принято {formatPurchaseQuantity(purchase.receivedQuantity)} · ожидается {formatPurchaseQuantity(purchase.expectedQuantity)} шт. · товар {formatPurchaseAmount(purchase.amountPaid)} ₽ · доп. расходы {formatPurchaseAmount(purchase.allocatedAdditionalCost)} ₽
             </span>
             {note && <span className="purchase-picker-option-comment">{note}</span>}
           </div>;
@@ -142,6 +143,12 @@ export function PurchasesWorkspace() {
   const [receiptError, setReceiptError] = useState("");
   const [receiptSuccess, setReceiptSuccess] = useState("");
   const [busy, setBusy] = useState(false);
+  const [purchaseFormOpen, setPurchaseFormOpen] = useState(false);
+  const [purchaseDate, setPurchaseDate] = useState(localToday());
+  const [purchaseDraftLines, setPurchaseDraftLines] = useState<{ productId: string; quantity: string; amountPaid: string }[]>([{ productId: "", quantity: "", amountPaid: "" }]);
+  const [additionalCost, setAdditionalCost] = useState("0");
+  const [purchaseNote, setPurchaseNote] = useState("");
+  const [purchaseFormError, setPurchaseFormError] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [receivedAt, setReceivedAt] = useState(localToday());
   const [lines, setLines] = useState<{ productId: string; quantity: string }[]>([]);
@@ -153,6 +160,7 @@ export function PurchasesWorkspace() {
   const [historySort, setHistorySort] = useState<TableSort>(null);
   const [historyPage, setHistoryPage] = useState(1);
   const catalog = products.filter((product) => typeof product.id === "string");
+  const catalogOptions = productSelectOptions(catalog);
 
   const refreshPurchases = useCallback(async () => {
     const [purchaseResult, productResult] = await Promise.allSettled([requestJson("/api/purchases"), requestJson("/api/products")]);
@@ -196,6 +204,11 @@ export function PurchasesWorkspace() {
   const receiptRowsForHistory = historyPurchaseId ? receiptRows.filter((receipt) => receipt.purchaseId === historyPurchaseId) : receiptRows;
   const visibleReceiptRows = filterAndSortRows(receiptRowsForHistory, historyColumns, historyFilters, historySort);
   const receiptPagination = paginateRows(visibleReceiptRows, historyPage);
+  const purchaseGoodsTotal = purchaseDraftLines.reduce((total, line) => {
+    const value = Number(line.amountPaid);
+    return total + (Number.isFinite(value) ? value : 0);
+  }, 0);
+  const purchaseGrandTotal = purchaseGoodsTotal + (Number.isFinite(Number(additionalCost)) ? Number(additionalCost) : 0);
 
   function updateHistoryFilter(key: string, value: string) {
     setHistoryFilters((current) => ({ ...current, [key]: value }));
@@ -304,18 +317,77 @@ export function PurchasesWorkspace() {
     finally { setBusy(false); }
   }
 
+  async function submitPurchaseBatch(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setPurchaseFormError(""); setError(""); setSuccess("");
+    const validLines = purchaseDraftLines.every((line) => line.productId && Number.isInteger(Number(line.quantity)) && Number(line.quantity) > 0 && line.amountPaid !== "" && Number.isFinite(Number(line.amountPaid)) && Number(line.amountPaid) >= 0);
+    if (!purchaseDate || !validLines || !Number.isFinite(Number(additionalCost)) || Number(additionalCost) < 0) {
+      setPurchaseFormError("Заполните дату, товар, количество и стоимость для каждой позиции.");
+      return;
+    }
+    const merchandiseTotal = purchaseDraftLines.reduce((total, line) => total + Number(line.amountPaid), 0);
+    if (Number(additionalCost) > 0 && merchandiseTotal <= 0) {
+      setPurchaseFormError("Добавьте стоимость хотя бы одного товара, чтобы распределить доставку и таможню пропорционально.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await requestJson("/api/purchases", {
+        method: "POST",
+        body: JSON.stringify({
+          purchasedAt: purchaseDate,
+          additionalCost,
+          note: purchaseNote,
+          lines: purchaseDraftLines.map((line) => ({ productId: line.productId, orderedQuantity: Number(line.quantity), amountPaid: line.amountPaid })),
+        }),
+      });
+      setPurchaseFormOpen(false);
+      setPurchaseDate(localToday());
+      setPurchaseDraftLines([{ productId: "", quantity: "", amountPaid: "" }]);
+      setAdditionalCost("0"); setPurchaseNote("");
+      setSuccess("Закупка с позициями записана. Дополнительные расходы распределены между товарами.");
+      setRefreshKey((value) => value + 1);
+    } catch (reason) {
+      setPurchaseFormError(reason instanceof Error ? reason.message : "Не удалось записать закупку.");
+    } finally { setBusy(false); }
+  }
+
   return <>
     {error && <div className="error-banner" role="alert"><AlertCircle size={15} />{error}</div>}
     {success && <div className="success-banner" role="status"><CheckCircle2 size={15} />{success}</div>}
-    <ResourcePage refreshKey={refreshKey} onMutation={() => setRefreshKey((value) => value + 1)} config={{
+    <ResourcePage refreshKey={refreshKey} onMutation={() => setRefreshKey((value) => value + 1)} actions={<button type="button" className="button" onClick={() => { setPurchaseFormOpen((open) => !open); setPurchaseFormError(""); }}>{purchaseFormOpen ? <X size={15} /> : <Plus size={15} />}{purchaseFormOpen ? "Закрыть форму" : "Новая закупка"}</button>} beforeTable={purchaseFormOpen ? <section className="panel form-panel" aria-label="Новая закупка с несколькими товарами">
+      <div className="panel-head"><h2>Новая закупка</h2><span className="small-note">Поля со звёздочкой обязательны</span></div>
+      <form className="panel-body" onSubmit={submitPurchaseBatch}>
+        <div className="form-grid">
+          <div className="field"><label htmlFor="purchase-batch-date">Дата закупки *</label><input id="purchase-batch-date" type="date" required value={purchaseDate} onChange={(event) => setPurchaseDate(event.target.value)} /></div>
+          <div className="field"><label htmlFor="purchase-additional-cost">Доставка, таможня и другие расходы, ₽</label><input id="purchase-additional-cost" type="number" min="0" step="0.01" value={additionalCost} onChange={(event) => setAdditionalCost(event.target.value)} /></div>
+          <div className="field wide"><label htmlFor="purchase-batch-note">Комментарий к закупке</label><input id="purchase-batch-note" value={purchaseNote} onChange={(event) => setPurchaseNote(event.target.value)} /></div>
+        </div>
+        <div className="receipt-lines-editor purchase-batch-lines">
+          <div className="receipt-lines-title"><strong>Товары в закупке</strong><button type="button" className="button secondary small" onClick={() => setPurchaseDraftLines((current) => [...current, { productId: "", quantity: "", amountPaid: "" }])}><Plus size={14} /> Добавить товар</button></div>
+          {purchaseDraftLines.map((line, index) => <div className="purchase-line-editor" key={`purchase-line-${index}`}>
+            <div className="field"><label htmlFor={`purchase-product-${index}`}>Товар *</label><ProductSelect id={`purchase-product-${index}`} required value={line.productId} products={catalogOptions} onChange={(productId) => setPurchaseDraftLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, productId } : item))} /></div>
+            <div className="field"><label htmlFor={`purchase-quantity-${index}`}>Количество, шт. *</label><input id={`purchase-quantity-${index}`} type="number" min="1" step="1" required value={line.quantity} onChange={(event) => setPurchaseDraftLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, quantity: event.target.value } : item))} /></div>
+            <div className="field"><label htmlFor={`purchase-line-amount-${index}`}>Стоимость позиции, ₽ *</label><input id={`purchase-line-amount-${index}`} type="number" min="0" step="0.01" required value={line.amountPaid} onChange={(event) => setPurchaseDraftLines((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, amountPaid: event.target.value } : item))} /></div>
+            <button type="button" className="icon-button receipt-line-remove" aria-label="Убрать товар из закупки" disabled={purchaseDraftLines.length <= 1} onClick={() => setPurchaseDraftLines((current) => current.filter((_, itemIndex) => itemIndex !== index))}><X size={15} /></button>
+          </div>)}
+          <p className="form-help">Стоимость позиции — сумма за всё указанное количество. Доставка, таможня и другие общие расходы распределяются между товарами пропорционально стоимости позиций.</p>
+          <div className="purchase-batch-total"><span>Итого товары</span><strong>{formatPurchaseAmount(purchaseGoodsTotal)} ₽</strong><span>Общие расходы</span><strong>{formatPurchaseAmount(additionalCost)} ₽</strong><span>Всего</span><strong>{formatPurchaseAmount(purchaseGrandTotal)} ₽</strong></div>
+        </div>
+        {purchaseFormError && <div className="error-banner" role="alert"><AlertCircle size={15} />{purchaseFormError}</div>}
+        {catalog.length === 0 && <p className="form-help">Сначала добавьте товары в каталог.</p>}
+        <div className="form-actions"><button type="button" className="button secondary" onClick={() => setPurchaseFormOpen(false)}>Отмена</button><button className="button" disabled={busy || catalog.length === 0}>{busy ? "Сохраняем…" : "Записать закупку"}</button></div>
+      </form>
+    </section> : null} config={{
       title: "Закупки", eyebrow: "Товары и себестоимость",
-      description: "Закупка уменьшает расчётный денежный баланс сразу. Принятый товар сразу попадает на склад, но влияет на среднюю себестоимость только после завершения закупки.",
+      description: "В одной закупке можно указать несколько товаров и их стоимость отдельно. Доставка, таможня и другие общие расходы распределяются пропорционально стоимости позиций.",
       collectionUrl: "/api/purchases", createUrl: "/api/purchases", createLabel: "Новая закупка",
+      hideCreate: true,
       fields: [
         { name: "productId", label: "Товар *", type: "select", optionsFrom: "/api/products", required: true },
         { name: "purchasedAt", label: "Дата закупки *", type: "date", required: true },
         { name: "orderedQuantity", label: "Заказано, шт. *", type: "number", step: "1", min: "1", required: true },
-        { name: "amountPaid", label: "Оплачено, ₽ *", type: "number", step: "0.01", required: true },
+        { name: "amountPaid", label: "Стоимость позиции, ₽ *", type: "number", step: "0.01", required: true },
         { name: "note", label: "Комментарий", type: "textarea", wide: true },
       ],
       columns: [
@@ -331,7 +403,9 @@ export function PurchasesWorkspace() {
             <span>Принято {formatPurchaseQuantity(row.receivedQuantity)} · осталось {formatPurchaseQuantity(row.expectedQuantity)}</span>
           </div>,
         },
-        { key: "amountPaid", label: "Оплачено", kind: "money" }, { key: "receiptStatus", label: "Приёмка", kind: "status" }, { key: "note", label: "Комментарий" },
+        { key: "amountPaid", label: "Стоимость позиции", kind: "money" },
+        { key: "allocatedAdditionalCost", label: "Доставка / таможня", kind: "money", value: (row) => row.allocatedAdditionalCost, render: (row) => Number(row.batchAdditionalCost ?? 0) > 0 ? <div className="purchase-extra-cost"><strong>{formatPurchaseAmount(row.allocatedAdditionalCost)} ₽</strong><span>доля из {formatPurchaseAmount(row.batchAdditionalCost)} ₽</span></div> : "—" },
+        { key: "receiptStatus", label: "Приёмка", kind: "status" }, { key: "note", label: "Комментарий" },
       ],
       deleteUrl: (row) => typeof row.id === "string" ? `/api/purchases?id=${encodeURIComponent(row.id)}` : null,
       editUrl: (row) => typeof row.id === "string" ? `/api/purchases?id=${encodeURIComponent(row.id)}` : null,
@@ -349,7 +423,7 @@ export function PurchasesWorkspace() {
       <div className="panel-head"><h2>{editingReceiptId ? "Изменить приёмку" : "Приёмка закупки"}</h2><PackageCheck size={17} color="#178b63" /></div>
       <form className="panel-body" onSubmit={submitReceipt}>
         <div className="form-grid">
-          {editingReceiptId ? <div className="field wide"><label>Закупка</label><div className="receipt-purchase-readonly">{selectedPurchase ? <><ProductArticle identifier={String(selectedPurchase.sku ?? "Артикул не указан")} productId={String(selectedPurchase.productId ?? "")} fallback={selectedPurchase} /> · {formatPurchaseDate(selectedPurchase.purchasedAt)} · оплачено {formatPurchaseAmount(selectedPurchase.amountPaid)} ₽</> : "Закупка"}</div></div> : <PurchasePicker purchases={purchases} selectedId={selectedId} onSelect={(purchase) => {
+          {editingReceiptId ? <div className="field wide"><label>Закупка</label><div className="receipt-purchase-readonly">{selectedPurchase ? <><ProductArticle identifier={String(selectedPurchase.sku ?? "Артикул не указан")} productId={String(selectedPurchase.productId ?? "")} fallback={selectedPurchase} /> · {formatPurchaseDate(selectedPurchase.purchasedAt)} · товар с долей расходов {formatPurchaseAmount(selectedPurchase.amountIncludingAdditionalCost)} ₽</> : "Закупка"}</div></div> : <PurchasePicker purchases={purchases} selectedId={selectedId} onSelect={(purchase) => {
             setReceiptError(""); setReceiptSuccess("");
             if (!purchase) { setSelectedId(""); setLines([]); return; }
             const id = getId(purchase);

@@ -267,6 +267,13 @@
       "when": 1794000155000,
       "tag": "0037_audit_user_attribution",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795000527837,
+      "tag": "0038_purchase_batches",
+      "breakpoints": true
     }
   ]
 }
