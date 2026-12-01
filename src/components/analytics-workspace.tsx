@@ -257,7 +257,7 @@ function UnitsChart({ days, smoothingDays }: { days: AnalyticsChartDay[]; smooth
             <YAxis width={40} tickCount={5} allowDecimals={Boolean(smoothingDays)} tick={{ fill: "#839088", fontSize: 11 }} tickLine={false} axisLine={false} />
             <Tooltip active={tooltip.active} trigger={tooltip.trigger} content={UnitsTooltip} cursor={{ fill: "rgba(22, 136, 95, .08)" }} isAnimationActive={false} />
             {series.isVisible("sentUnits") && <Bar dataKey="sentUnits" name="Отправлено товаров" fill="#dce9e2" maxBarSize={22} radius={[3, 3, 0, 0]} isAnimationActive={false} />}
-            {series.isVisible("purchasedUnits") && <Line dataKey="purchasedUnits" name="Куплено товаров" type="monotone" stroke="#16885f" strokeWidth={2.5} dot={false} activeDot={{ r: 5, strokeWidth: 2 }} isAnimationActive={false} />}
+            {series.isVisible("purchasedUnits") && <Line dataKey="purchasedUnits" name="Куплено товаров" type="monotone" stroke="#16885f" strokeWidth={2.5} dot={{ r: 3, strokeWidth: 1 }} activeDot={{ r: 5, strokeWidth: 2 }} isAnimationActive={false} />}
             {smoothingDays && <>
               {series.isVisible("averageSentUnits") && <Line dataKey="averageSentUnits" name={`Среднее отправлений · ${smoothingDays} дн.`} type="monotone" stroke="#a5b9ad" strokeWidth={2} strokeDasharray="6 4" dot={false} isAnimationActive={false} />}
               {series.isVisible("averagePurchasedUnits") && <Line dataKey="averagePurchasedUnits" name={`Среднее покупок · ${smoothingDays} дн.`} type="monotone" stroke="#16885f" strokeWidth={2} strokeDasharray="6 4" dot={false} isAnimationActive={false} />}
@@ -310,7 +310,7 @@ function BuyoutChart({ days, smoothingDays }: { days: AnalyticsChartDay[]; smoot
             <XAxis dataKey="date" tickFormatter={(date: string) => dateLabel(date)} interval="preserveStartEnd" minTickGap={18} tick={{ fill: "#839088", fontSize: 11 }} tickLine={false} axisLine={{ stroke: "#dfe6e1" }} tickMargin={9} height={32} />
             <YAxis width={48} tickCount={5} domain={[0, 100]} tickFormatter={(value: number) => `${Math.round(value)}%`} tick={{ fill: "#839088", fontSize: 11 }} tickLine={false} axisLine={false} />
             <Tooltip active={tooltip.active} trigger={tooltip.trigger} content={BuyoutTooltip} cursor={{ stroke: "rgba(22, 136, 95, .35)" }} isAnimationActive={false} />
-            {series.isVisible("buyoutPercent") && <Line dataKey="buyoutPercent" name="Процент выкупа" type="monotone" stroke="#16885f" strokeWidth={2.5} dot={false} activeDot={{ r: 5, strokeWidth: 2 }} connectNulls isAnimationActive={false} />}
+            {series.isVisible("buyoutPercent") && <Line dataKey="buyoutPercent" name="Процент выкупа" type="monotone" stroke="#16885f" strokeWidth={2.5} dot={{ r: 3, strokeWidth: 1 }} activeDot={{ r: 5, strokeWidth: 2 }} connectNulls isAnimationActive={false} />}
             {smoothingDays && series.isVisible("averageBuyoutPercent") && <Line dataKey="averageBuyoutPercent" name={`Среднее за ${smoothingDays} дн.`} type="monotone" stroke="#16885f" strokeWidth={2} strokeDasharray="6 4" dot={false} activeDot={{ r: 4, strokeWidth: 1 }} connectNulls isAnimationActive={false} />}
           </LineChart>
         </ResponsiveContainer>
@@ -451,9 +451,9 @@ function ProductProfitChart({ days, allDays, products, productProfitDays, smooth
               const index = products.findIndex((candidate) => candidate.id === product.id);
               const color = productLineColors[index % productLineColors.length];
               return <Fragment key={product.id}>
-                {series.isVisible(`profit_${product.id}`) && <Line dataKey={`profit_${product.id}`} name={`${product.title} · ${product.sku}`} type="monotone" stroke={color} strokeWidth={2.5} dot={false} activeDot={{ r: 5, strokeWidth: 2 }} connectNulls={false} isAnimationActive={false} />}
+                {series.isVisible(`profit_${product.id}`) && <Line dataKey={`profit_${product.id}`} name={`${product.title} · ${product.sku}`} type="monotone" stroke={color} strokeWidth={2.5} dot={{ r: 3, strokeWidth: 1 }} activeDot={{ r: 5, strokeWidth: 2 }} connectNulls={false} isAnimationActive={false} />}
                 {smoothingDays && series.isVisible(`average_profit_${product.id}`) && <Line dataKey={`average_profit_${product.id}`} name={`${product.title} · ${product.sku} · среднее`} type="monotone" stroke={color} strokeWidth={2} strokeDasharray="6 4" dot={false} activeDot={{ r: 4, strokeWidth: 1 }} connectNulls={false} isAnimationActive={false} />}
-                {comparisonProductId === product.id && series.isVisible(`historical_profit_${product.id}`) && <Line dataKey={`historical_profit_${product.id}`} name={`${product.title} · ${product.sku} · на дату заказа`} type="monotone" stroke={color} strokeWidth={2.5} strokeDasharray="2 3" dot={false} activeDot={{ r: 5, strokeWidth: 2 }} connectNulls={false} isAnimationActive={false} />}
+                {comparisonProductId === product.id && series.isVisible(`historical_profit_${product.id}`) && <Line dataKey={`historical_profit_${product.id}`} name={`${product.title} · ${product.sku} · на дату заказа`} type="monotone" stroke={color} strokeWidth={2.5} strokeDasharray="2 3" dot={{ r: 3, strokeWidth: 1 }} activeDot={{ r: 5, strokeWidth: 2 }} connectNulls={false} isAnimationActive={false} />}
               </Fragment>;
             })}
           </LineChart>

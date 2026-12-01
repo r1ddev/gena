@@ -142,7 +142,7 @@ function SalesChart({ days }: { days: DailyTrendDay[] }) {
             />
             <Tooltip trigger={tooltip.trigger} content={SalesTooltip} cursor={{ fill: "rgba(22, 136, 95, .08)" }} isAnimationActive={false} />
             <Bar dataKey="sentUnits" name="Отправлено товаров" fill="#dce9e2" maxBarSize={20} radius={[3, 3, 0, 0]} isAnimationActive={false} />
-            <Line dataKey="purchasedUnits" name="Куплено товаров" type="monotone" stroke="#16885f" strokeWidth={2.5} dot={false} activeDot={{ r: 5, strokeWidth: 2 }} isAnimationActive={false} />
+            <Line dataKey="purchasedUnits" name="Куплено товаров" type="monotone" stroke="#16885f" strokeWidth={2.5} dot={{ r: 3, strokeWidth: 1 }} activeDot={{ r: 5, strokeWidth: 2 }} isAnimationActive={false} />
           </ComposedChart>
         </ResponsiveContainer>
       </div>
