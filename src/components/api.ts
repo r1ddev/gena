@@ -1,29 +1,121 @@
 export type JsonRecord = Record<string, unknown>;
 
+type RequestJsonOptions = { cacheTtlMs?: number };
+type JsonCacheEntry = { expiresAt: number; value: unknown };
+
+const DEFAULT_JSON_CACHE_TTL_MS = 30_000;
+const MAX_JSON_CACHE_ENTRIES = 200;
+const CACHE_INVALIDATION_CHANNEL = "gena-api-cache-v1";
+const responseCache = new Map<string, JsonCacheEntry>();
+const inFlightGets = new Map<string, Promise<unknown>>();
+let cacheGeneration = 0;
+let invalidationChannel: BroadcastChannel | null = null;
+
+function clearLocalRequestCache() {
+  cacheGeneration += 1;
+  responseCache.clear();
+  inFlightGets.clear();
+}
+
+function getInvalidationChannel() {
+  if (typeof window === "undefined" || typeof BroadcastChannel === "undefined") return null;
+  if (invalidationChannel) return invalidationChannel;
+
+  try {
+    invalidationChannel = new BroadcastChannel(CACHE_INVALIDATION_CHANNEL);
+    invalidationChannel.addEventListener("message", (event: MessageEvent<unknown>) => {
+      if (event.data === "invalidate") clearLocalRequestCache();
+    });
+  } catch {
+    invalidationChannel = null;
+  }
+  return invalidationChannel;
+}
+
+export function invalidateRequestCache() {
+  clearLocalRequestCache();
+  try { getInvalidationChannel()?.postMessage("invalidate"); }
+  catch { /* The local cache is already cleared. */ }
+}
+
+function cacheKey(url: string, init?: RequestInit) {
+  return `${url}\n${init?.credentials ?? "same-origin"}`;
+}
+
+function readCachedResponse(key: string) {
+  const cached = responseCache.get(key);
+  if (!cached) return { hit: false as const, value: undefined };
+  if (cached.expiresAt <= Date.now()) {
+    responseCache.delete(key);
+    return { hit: false as const, value: undefined };
+  }
+  responseCache.delete(key);
+  responseCache.set(key, cached);
+  return { hit: true as const, value: cached.value };
+}
+
+function writeCachedResponse(key: string, value: unknown, ttlMs: number) {
+  responseCache.delete(key);
+  while (responseCache.size >= MAX_JSON_CACHE_ENTRIES) {
+    const oldestKey = responseCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    responseCache.delete(oldestKey);
+  }
+  responseCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
 export function localToday(): string {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Moscow", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "00";
   return `${part("year")}-${part("month")}-${part("day")}`;
 }
 
-export async function requestJson(url: string, init?: RequestInit): Promise<unknown> {
-  const response = await fetch(url, {
-    ...init,
-    headers: { ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }), ...init?.headers },
-    cache: "no-store",
-  });
-  const text = await response.text();
-  let body: unknown = null;
-  if (text) {
-    try { body = JSON.parse(text) as unknown; }
-    catch { body = text; }
+export async function requestJson<T = unknown>(url: string, init?: RequestInit, options: RequestJsonOptions = {}): Promise<T> {
+  const method = (init?.method ?? "GET").toUpperCase();
+  const ttlMs = method === "GET" ? Math.max(0, options.cacheTtlMs ?? DEFAULT_JSON_CACHE_TTL_MS) : 0;
+  const key = ttlMs > 0 ? cacheKey(url, init) : null;
+
+  if (init?.signal?.aborted) throw new DOMException("The operation was aborted.", "AbortError");
+  if (key) {
+    getInvalidationChannel();
+    const cached = readCachedResponse(key);
+    if (cached.hit) return cached.value as T;
+    if (!init?.signal) {
+      const pending = inFlightGets.get(key);
+      if (pending) return pending as Promise<T>;
+    }
   }
-  if (!response.ok) {
-    const record = asRecord(body);
-    const message = stringValue(record?.message) ?? stringValue(record?.error) ?? (typeof body === "string" ? body : null);
-    throw new Error(message || `Не удалось выполнить запрос (${response.status})`);
+
+  const generation = cacheGeneration;
+  const request = (async () => {
+    const response = await fetch(url, {
+      ...init,
+      headers: { ...(init?.body instanceof FormData ? {} : { "Content-Type": "application/json" }), ...init?.headers },
+      cache: "no-store",
+    });
+    if (response.ok && method !== "GET") invalidateRequestCache();
+
+    const text = await response.text();
+    let body: unknown = null;
+    if (text) {
+      try { body = JSON.parse(text) as unknown; }
+      catch { body = text; }
+    }
+    if (!response.ok) {
+      const record = asRecord(body);
+      const message = stringValue(record?.message) ?? stringValue(record?.error) ?? (typeof body === "string" ? body : null);
+      throw new Error(message || `Не удалось выполнить запрос (${response.status})`);
+    }
+    if (key && generation === cacheGeneration) writeCachedResponse(key, body, ttlMs);
+    return body as T;
+  })();
+
+  if (key && !init?.signal) {
+    inFlightGets.set(key, request);
+    try { return await request; }
+    finally { if (inFlightGets.get(key) === request) inFlightGets.delete(key); }
   }
-  return body;
+  return request;
 }
 
 export function asRecord(value: unknown): JsonRecord | null {

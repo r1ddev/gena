@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { invalidateRequestCache } from "./api";
 import styles from "./auth-gate.module.css";
 
 type AuthUser = { id: string; login: string };
@@ -53,11 +54,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
       if (response.ok) {
         const authenticatedUser = parseUser(data);
         if (!authenticatedUser) throw new Error("Не удалось проверить вход. Обновите страницу.");
+        invalidateRequestCache();
         setUser(authenticatedUser);
         setRegistered(true);
       } else if (response.status === 401) {
         const object = record(data);
         const nested = record(object?.data) ?? object;
+        invalidateRequestCache();
         setUser(null);
         setRegistered(typeof nested?.registered === "boolean" ? nested.registered : true);
       } else {
@@ -82,6 +85,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
       });
       const data: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(responseMessage(data, "Не удалось выйти из аккаунта."));
+      invalidateRequestCache();
       setUser(null);
       setRegistered(true);
     } catch (reason) {
@@ -144,6 +148,7 @@ function AuthForm({
       });
       const data: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(responseMessage(data, mode === "login" ? "Не удалось войти." : "Не удалось создать аккаунт."));
+      invalidateRequestCache();
       const authenticatedUser = parseUser(data);
       if (!authenticatedUser) throw new Error("Аккаунт создан, но вход не подтвердился. Обновите страницу.");
       onAuthenticated(authenticatedUser);

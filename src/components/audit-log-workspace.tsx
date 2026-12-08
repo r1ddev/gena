@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Search } from "lucide-react";
 import { TablePagination } from "@/components/table-controls";
+import { requestJson } from "@/components/api";
 
 type ChangeValue = { before: unknown; after: unknown };
 type AuditEvent = {
@@ -146,10 +147,8 @@ export function AuditLogWorkspace() {
     setLoading(true);
     setError("");
 
-    void fetch(`/api/audit-logs?${params}`, { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        const body = await response.json() as AuditResponse & { error?: string };
-        if (!response.ok) throw new Error(body.error ?? "Не удалось загрузить журнал.");
+    void requestJson<AuditResponse>(`/api/audit-logs?${params}`, { signal: controller.signal })
+      .then((body) => {
         setItems(body.items);
         setSources(body.sources);
         setTotal(body.total);

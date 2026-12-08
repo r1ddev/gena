@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
-import { asRecord, findRows, requestJson, type JsonRecord } from "./api";
+import { asRecord, findRows, invalidateRequestCache, requestJson, type JsonRecord } from "./api";
 import { OZON_SYNC_COMPLETED_EVENT } from "./ozon-sync-events";
 
 type OzonSyncButtonProps = {
@@ -34,7 +34,7 @@ export function OzonSyncButton({ kind, label, completedMessage }: OzonSyncButton
 
   useEffect(() => {
     let cancelled = false;
-    requestJson("/api/sync").then((value) => {
+    requestJson("/api/sync", undefined, { cacheTtlMs: 0 }).then((value) => {
       if (cancelled) return;
       const activeJob = findRows(value).find((job) =>
         ["queued", "running"].includes(String(job.status))
@@ -62,7 +62,7 @@ export function OzonSyncButton({ kind, label, completedMessage }: OzonSyncButton
         if (cancelled) return;
         let job: JsonRecord | undefined;
         try {
-          const jobs = findRows(await requestJson("/api/sync"));
+          const jobs = findRows(await requestJson("/api/sync", undefined, { cacheTtlMs: 0 }));
           job = jobs.find((candidate) => candidate.id === activeJobId);
         } catch {
           if (!cancelled) {
@@ -81,6 +81,7 @@ export function OzonSyncButton({ kind, label, completedMessage }: OzonSyncButton
           continue;
         }
 
+        invalidateRequestCache();
         window.dispatchEvent(new Event(OZON_SYNC_COMPLETED_EVENT));
         setActiveJob(job);
         const summary = asRecord(job.summary);

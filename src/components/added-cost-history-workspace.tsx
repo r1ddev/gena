@@ -5,6 +5,7 @@ import { Search } from "lucide-react";
 import { OzonOrderLink } from "@/components/ozon-order-link";
 import { OzonAccrualLink } from "@/components/ozon-accrual-link";
 import { TableEmptyRow, TablePagination } from "@/components/table-controls";
+import { asRecord, requestJson } from "@/components/api";
 
 type HistoryOperation = {
   id: string;
@@ -142,11 +143,9 @@ export function AddedCostHistoryWorkspace() {
       const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
       if (search.trim()) params.set("q", search.trim());
       try {
-        const response = await fetch(`/api/added-cost-history?${params}`, { cache: "no-store", signal: controller.signal });
-        const result: unknown = await response.json();
-        if (!response.ok) throw new Error(typeof result === "object" && result !== null && "message" in result && typeof result.message === "string" ? result.message : "Не удалось загрузить историю.");
-        if (typeof result !== "object" || result === null) throw new Error("Сервер вернул неверный ответ.");
-        const data = result as { items?: unknown; pagination?: Partial<Pagination> };
+        const result = await requestJson(`/api/added-cost-history?${params}`, { signal: controller.signal });
+        const data = asRecord(result) as { items?: unknown; pagination?: Partial<Pagination> } | null;
+        if (!data) throw new Error("Сервер вернул неверный ответ.");
         setRows(Array.isArray(data.items) ? data.items as HistoryOperation[] : []);
         if (data.pagination && typeof data.pagination.total === "number") {
           setPagination({
