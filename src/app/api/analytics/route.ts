@@ -27,7 +27,7 @@ export async function GET(request: Request) {
     }).sort((left, right) => left.timestamp - right.timestamp);
 
     return {
-      days: snapshot.dailyTrend.days.map(({ date, sentUnits, purchasedUnits }) => ({ date, sentUnits, purchasedUnits })),
+      days: snapshot.dailyTrend.days.map(({ date, sentUnits, purchasedUnits, profitCents, incompleteProfitCount }) => ({ date, sentUnits, purchasedUnits, profitCents, incompleteProfitCount })),
       catalogProducts: snapshot.products.map(({ id, sku, title }) => ({ id, sku, title })),
       productProfitDays: snapshot.productProfitDays ?? [],
       ratePoints,

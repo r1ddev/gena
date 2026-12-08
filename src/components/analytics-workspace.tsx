@@ -2,10 +2,10 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircle } from "lucide-react";
-import { Area, AreaChart, Bar, Brush, CartesianGrid, ComposedChart, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from "recharts";
+import { Area, AreaChart, Bar, BarChart, Brush, CartesianGrid, Cell, ComposedChart, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from "recharts";
 import { asRecord, requestJson } from "./api";
 
-type TrendDay = { date: string; sentUnits: number; purchasedUnits: number };
+type TrendDay = { date: string; sentUnits: number; purchasedUnits: number; profitCents: number; incompleteProfitCount: number };
 type AnalyticsChartDay = TrendDay & {
   averageWindowDays?: number;
   averageSentUnits?: number;
@@ -103,6 +103,8 @@ function parseAnalyticsData(value: unknown): AnalyticsData {
       date: row.date,
       sentUnits: Number(row.sentUnits) || 0,
       purchasedUnits: Number(row.purchasedUnits) || 0,
+      profitCents: Number(row.profitCents) || 0,
+      incompleteProfitCount: Number(row.incompleteProfitCount) || 0,
     }];
   }) : [];
   const catalogProducts = Array.isArray(record?.catalogProducts) ? record.catalogProducts.flatMap((item) => {
@@ -219,6 +221,48 @@ function UnitsTooltip({ active, payload }: TooltipContentProps) {
     {day.averageWindowDays && visibleKeys.has("averageSentUnits") && <span>Среднее отправлений за {day.averageWindowDays} дн. <b>{averageCountFormat.format(day.averageSentUnits ?? 0)}</b></span>}
     {day.averageWindowDays && visibleKeys.has("averagePurchasedUnits") && <span>Среднее покупок за {day.averageWindowDays} дн. <b className="positive">{averageCountFormat.format(day.averagePurchasedUnits ?? 0)}</b></span>}
   </div>;
+}
+
+function DailyProfitTooltip({ active, payload }: TooltipContentProps) {
+  const day = payload?.[0]?.payload as AnalyticsChartDay | undefined;
+  if (!active || !day) return null;
+  const profit = day.profitCents / 100;
+  const label = profit > 0 ? "Прибыль" : profit < 0 ? "Убыток" : "Результат";
+  const value = `${profit < 0 ? "−" : profit > 0 ? "+" : ""}${moneyFormat.format(Math.abs(profit))} ₽`;
+  return <div className="analytics-tooltip">
+    <strong>{fullDate(day.date)}</strong>
+    <span>{label} <b className={profit < 0 ? "negative" : "positive"}>{value}</b></span>
+    {day.incompleteProfitCount > 0 && <span>Без себестоимости <b>{countFormat.format(day.incompleteProfitCount)}</b></span>}
+  </div>;
+}
+
+function DailyProfitChart({ days }: { days: AnalyticsChartDay[] }) {
+  const tooltip = useChartTooltipTrigger();
+  const chartDays = days.map((day) => ({ ...day, profitRubles: day.profitCents / 100 }));
+  const totalProfitCents = days.reduce((total, day) => total + day.profitCents, 0);
+  const incompleteCount = days.reduce((total, day) => total + day.incompleteProfitCount, 0);
+  return <section className="panel analytics-chart-panel">
+    <div className="panel-head"><div><h2>Прибыль по товарам</h2><span className="small-note">За выбранный период</span></div></div>
+    <div className="panel-body analytics-chart-body">
+      <div className="analytics-chart-total"><span>Итого <b className={totalProfitCents < 0 ? "negative" : "positive"}>{moneyFormat.format(totalProfitCents / 100)} ₽</b></span></div>
+      <div ref={tooltip.canvasRef} className="analytics-chart-canvas" onPointerEnter={tooltip.onPointerEnter} onTouchStart={tooltip.onTouchStart} onTouchMove={tooltip.onTouchMove} onTouchEnd={tooltip.onTouchEnd} onTouchCancel={tooltip.onTouchCancel}>
+        <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 600, height: 270 }}>
+          <BarChart data={chartDays} margin={{ top: 10, right: 12, bottom: 4, left: -4 }}>
+            <CartesianGrid vertical={false} stroke="#e8ede9" />
+            <XAxis dataKey="date" tickFormatter={(date: string) => dateLabel(date)} interval="preserveStartEnd" minTickGap={18} tick={{ fill: "#839088", fontSize: 11 }} tickLine={false} axisLine={{ stroke: "#dfe6e1" }} tickMargin={9} height={32} />
+            <YAxis width={48} tickCount={5} tickFormatter={(value: number) => `${compactMoneyFormat.format(value)} ₽`} tick={{ fill: "#839088", fontSize: 11 }} tickLine={false} axisLine={false} />
+            <ReferenceLine y={0} stroke="#8e9992" strokeWidth={1.5} />
+            <Tooltip active={tooltip.active} trigger={tooltip.trigger} content={DailyProfitTooltip} cursor={{ fill: "rgba(22, 136, 95, .08)" }} isAnimationActive={false} />
+            <Bar dataKey="profitRubles" name="Результат" maxBarSize={22} radius={[3, 3, 3, 3]} isAnimationActive={false}>
+              {chartDays.map((day) => <Cell key={day.date} fill={day.profitCents < 0 ? "#d96565" : "#2d9a70"} />)}
+            </Bar>
+          </BarChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="dashboard-trend-legend"><span><i className="dashboard-trend-legend-swatch success" />Прибыль</span><span><i className="dashboard-trend-legend-swatch negative" />Убыток</span></div>
+      {incompleteCount > 0 && <p className="small-note">Без полной себестоимости: {countFormat.format(incompleteCount)} отправлений.</p>}
+    </div>
+  </section>;
 }
 
 function RateTooltip({ active, payload }: TooltipContentProps) {
@@ -602,6 +646,7 @@ export function AnalyticsWorkspace() {
 
     {!error && data && <div className="analytics-charts-grid">
       <UnitsChart days={visibleDays} smoothingDays={smoothingDays} />
+      <DailyProfitChart days={visibleDays} />
       <ProductProfitChart days={visibleDays} allDays={allChartDays} products={data.catalogProducts} productProfitDays={data.productProfitDays} smoothingDays={smoothingDays} />
       <RateChart points={visibleRates} days={visibleDays} smoothingDays={smoothingDays} />
       <BuyoutChart days={visibleDays} smoothingDays={smoothingDays} />
