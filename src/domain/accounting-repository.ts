@@ -54,7 +54,21 @@ export async function getAccountingSnapshot(userId: string, now = new Date(), in
     includeAddedCostRates ? "rates" : "no-rates",
     includeFullDailyTrend ? "full-trend" : "short-trend",
   ].join(":");
-  return cacheUserData(userId, cacheKey, 30_000, () => buildAccountingSnapshot(userId, now, includeAddedCostRates, includeFullDailyTrend));
+  return cacheUserData(
+    userId,
+    cacheKey,
+    30_000,
+    () => buildAccountingSnapshot(userId, now, includeAddedCostRates, includeFullDailyTrend),
+    (status, loaderDurationMs) => {
+      if (status !== "hit" && status !== "in-flight" && (loaderDurationMs ?? 0) < 100) return;
+      console.info("[accounting-snapshot-cache]", JSON.stringify({
+        status,
+        addedCostRates: includeAddedCostRates,
+        fullDailyTrend: includeFullDailyTrend,
+        ...(loaderDurationMs === undefined ? {} : { loaderDurationMs }),
+      }));
+    },
+  );
 }
 
 async function buildAccountingSnapshot(userId: string, now: Date, includeAddedCostRates: boolean, includeFullDailyTrend: boolean) {

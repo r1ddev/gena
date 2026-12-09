@@ -80,7 +80,7 @@ export async function handleLocalGet<T>(
   let loaderDurationMs: number | undefined;
   const logSlowRead = (statusCode: number) => {
     const durationMs = Math.round(performance.now() - startedAt);
-    if (durationMs < 100) return;
+    if (durationMs < 100 && cacheStatus !== "hit" && cacheStatus !== "in-flight") return;
     console.info("[api-read-timing]", JSON.stringify({
       method: "GET",
       path: new URL(request.url).pathname,
