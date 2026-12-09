@@ -3,7 +3,6 @@ import { db, pool } from "@/db";
 import { appSettings, syncJobs } from "@/db/schema";
 import { makeDailyBackup } from "./backup";
 import { claimNextJob, syncOzonData } from "./sync";
-import { publishUserDataCacheInvalidation } from "@/server/user-data-cache";
 
 const timezone = process.env.APP_TIMEZONE ?? "Europe/Moscow";
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -65,12 +64,6 @@ async function processJob() {
       const message = error instanceof Error ? error.message : String(error);
       await db.update(syncJobs).set({ status: "failed", finishedAt: new Date(), heartbeatAt: new Date(), error: message }).where(and(eq(syncJobs.userId, job.userId), eq(syncJobs.id, job.id)));
       process.stderr.write(`Sync job ${job.id} failed: ${message}\n`);
-    } finally {
-      try {
-        await publishUserDataCacheInvalidation(job.userId);
-      } catch {
-        process.stderr.write(`Cache invalidation failed after sync job ${job.id}; cached data will expire by TTL.\n`);
-      }
     }
   } finally {
     working = false;

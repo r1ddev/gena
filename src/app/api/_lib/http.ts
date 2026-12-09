@@ -2,9 +2,6 @@ import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 import { ZodError, type ZodType } from "zod";
 import { getAuthenticatedUser } from "@/security/auth";
-import { cacheUserData, invalidateUserDataCache, type UserDataCacheStatus } from "@/server/user-data-cache";
-
-const DEFAULT_SERVER_CACHE_TTL_MS = 30_000;
 
 const localHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -73,19 +70,16 @@ export function errorResponse(error: unknown) {
 export async function handleLocalGet<T>(
   request: Request,
   operation: (userId: string) => Promise<T>,
-  options: { cacheTtlMs?: number } = {},
 ) {
   const startedAt = performance.now();
-  let cacheStatus: UserDataCacheStatus | "not-started" = "not-started";
   let loaderDurationMs: number | undefined;
   const logSlowRead = (statusCode: number) => {
     const durationMs = Math.round(performance.now() - startedAt);
-    if (durationMs < 100 && cacheStatus !== "hit" && cacheStatus !== "in-flight") return;
+    if (durationMs < 100) return;
     console.info("[api-read-timing]", JSON.stringify({
       method: "GET",
       path: new URL(request.url).pathname,
       status: statusCode,
-      cache: cacheStatus,
       durationMs,
       ...(loaderDurationMs === undefined ? {} : { loaderDurationMs }),
     }));
@@ -98,13 +92,13 @@ export async function handleLocalGet<T>(
       logSlowRead(401);
       return response;
     }
-    const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_SERVER_CACHE_TTL_MS;
-    const url = new URL(request.url);
-    const key = `${url.pathname}${url.search}`;
-    const data = await cacheUserData(user.id, key, cacheTtlMs, () => operation(user.id), (status, durationMs) => {
-      cacheStatus = status;
-      if (durationMs !== undefined) loaderDurationMs = durationMs;
-    });
+    const loaderStartedAt = performance.now();
+    let data: T;
+    try {
+      data = await operation(user.id);
+    } finally {
+      loaderDurationMs = Math.round(performance.now() - loaderStartedAt);
+    }
     const response = json(data);
     logSlowRead(200);
     return response;
@@ -127,9 +121,7 @@ export async function requireAuthenticatedUser(request: Request) {
 
 export async function requireAuthenticatedMutation(request: Request) {
   assertLocalMutation(request);
-  const userId = await requireAuthenticatedUser(request);
-  invalidateUserDataCache(userId);
-  return userId;
+  return requireAuthenticatedUser(request);
 }
 
 export async function parseBody<T>(request: Request, schema: ZodType<T>): Promise<T> {

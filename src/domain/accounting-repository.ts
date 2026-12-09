@@ -35,7 +35,6 @@ import { buildFinanceOrderSkuPostingMap, buildFinancePostingProductIdentifiers, 
 import { isOzonWriteOffStatus } from "@/ozon/return-status";
 import { buildCatalogProductWhitelist, isCatalogProduct, isFinanceRowOutsideCatalog, resolveCatalogProductId } from "@/ozon/catalog-whitelist";
 import { matchOzonCompensationReports } from "@/ozon/compensation";
-import { cacheUserData } from "@/server/user-data-cache";
 
 const moscowDatePartsFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: "Europe/Moscow",
@@ -45,30 +44,7 @@ const moscowDatePartsFormatter = new Intl.DateTimeFormat("en-CA", {
 });
 
 export async function getAccountingSnapshot(userId: string, now = new Date(), includeAddedCostRates = false, includeFullDailyTrend = false) {
-  if (process.env.PGAPPNAME === "gena-worker") {
-    return buildAccountingSnapshot(userId, now, includeAddedCostRates, includeFullDailyTrend);
-  }
-  const cacheKey = [
-    "accounting-snapshot",
-    now.toISOString().slice(0, 10),
-    includeAddedCostRates ? "rates" : "no-rates",
-    includeFullDailyTrend ? "full-trend" : "short-trend",
-  ].join(":");
-  return cacheUserData(
-    userId,
-    cacheKey,
-    30_000,
-    () => buildAccountingSnapshot(userId, now, includeAddedCostRates, includeFullDailyTrend),
-    (status, loaderDurationMs) => {
-      if (status !== "hit" && status !== "in-flight" && (loaderDurationMs ?? 0) < 100) return;
-      console.info("[accounting-snapshot-cache]", JSON.stringify({
-        status,
-        addedCostRates: includeAddedCostRates,
-        fullDailyTrend: includeFullDailyTrend,
-        ...(loaderDurationMs === undefined ? {} : { loaderDurationMs }),
-      }));
-    },
-  );
+  return buildAccountingSnapshot(userId, now, includeAddedCostRates, includeFullDailyTrend);
 }
 
 async function buildAccountingSnapshot(userId: string, now: Date, includeAddedCostRates: boolean, includeFullDailyTrend: boolean) {
