@@ -38,7 +38,7 @@ export function ProductCatalogProvider({ children }: { children: ReactNode }) {
   const [products, setProducts] = useState<ProductInfo[]>([]);
   const refresh = useCallback(async () => {
     try {
-      const rows = findRows(await requestJson("/api/products"));
+      const rows = findRows(await requestJson("/api/product-options"));
       setProducts(rows.map(productInfo).filter((product): product is ProductInfo => product !== null));
     } catch {
       setProducts([]);

@@ -165,7 +165,7 @@ export function PurchasesWorkspace() {
   const catalogOptions = productSelectOptions(catalog);
 
   const refreshPurchases = useCallback(async () => {
-    const [purchaseResult, productResult] = await Promise.allSettled([requestJson("/api/purchases"), requestJson("/api/products")]);
+    const [purchaseResult, productResult] = await Promise.allSettled([requestJson("/api/purchases"), requestJson("/api/product-options")]);
     if (purchaseResult.status === "fulfilled") setPurchases(findRows(purchaseResult.value));
     else setPurchases([]);
     if (productResult.status === "fulfilled") setProducts(findRows(productResult.value));
@@ -426,7 +426,7 @@ export function PurchasesWorkspace() {
       collectionUrl: "/api/purchases", createUrl: "/api/purchases", createLabel: "Новая закупка",
       hideCreate: true,
       fields: [
-        { name: "productId", label: "Товар *", type: "select", optionsFrom: "/api/products", required: true },
+        { name: "productId", label: "Товар *", type: "select", optionsFrom: "/api/product-options", required: true },
         { name: "purchasedAt", label: "Дата закупки *", type: "date", required: true },
         { name: "orderedQuantity", label: "Заказано, шт. *", type: "number", step: "1", min: "1", required: true },
         { name: "amountPaid", label: "Стоимость позиции, ₽ *", type: "number", step: "0.01", required: true },

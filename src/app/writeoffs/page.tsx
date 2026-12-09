@@ -8,7 +8,7 @@ export default function WriteoffsPage() {
     description: "Ручное списание уменьшает мой склад без повторного денежного расхода. Списания Ozon приходят из синхронизации. Указанная Ozon компенсация пока служит данными для сверки: в баланс и прибыль включаются финансовые начисления, а отдельное сопоставление компенсации ещё не подтверждено.",
     collectionUrl: "/api/writeoffs", createUrl: "/api/writeoffs", createLabel: "Списать со своего склада",
     fields: [
-      { name: "productId", label: "Товар *", type: "select", optionsFrom: "/api/products", required: true },
+      { name: "productId", label: "Товар *", type: "select", optionsFrom: "/api/product-options", required: true },
       { name: "writtenOffAt", label: "Дата списания *", type: "date", required: true },
       { name: "quantity", label: "Количество *", type: "number", step: "1", min: "1", required: true },
       { name: "note", label: "Причина или комментарий", type: "textarea", wide: true },

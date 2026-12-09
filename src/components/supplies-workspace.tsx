@@ -250,7 +250,7 @@ export function SuppliesWorkspace() {
     let active = true;
     setProductsLoading(true);
     setProductsLoadError("");
-    requestJson("/api/products").then((value) => {
+    requestJson("/api/product-options").then((value) => {
       if (active) setProducts(productOptions(value));
     }).catch(() => {
       if (active) {

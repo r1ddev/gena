@@ -1,28 +1,30 @@
-import { desc, eq } from "drizzle-orm";
-import { db } from "@/db";
-import { appSettings, syncJobs } from "@/db/schema";
 import { getAccountingSnapshot } from "@/domain/accounting-repository";
+import { isOzonWriteOffStatus } from "@/ozon/return-status";
 import { handleLocalGet } from "../_lib/http";
 
 export async function GET(request: Request) {
   return handleLocalGet(request, async (userId) => {
-    const [snapshot, settingsRows, jobs] = await Promise.all([
-      getAccountingSnapshot(userId),
-      db.select().from(appSettings).where(eq(appSettings.userId, userId)).limit(1),
-      db.select().from(syncJobs).where(eq(syncJobs.userId, userId)).orderBy(desc(syncJobs.requestedAt)).limit(10),
-    ]);
-    const settings = settingsRows[0];
+    const snapshot = await getAccountingSnapshot(userId);
     return {
-      ...snapshot,
-      settings: {
-        configured: Boolean(settings?.ozonClientId && settings?.ozonApiKeyEncrypted),
-        clientId: settings?.ozonClientId ?? "",
-        hasApiKey: Boolean(settings?.ozonApiKeyEncrypted),
-        lastSyncAt: settings?.lastSyncAt?.toISOString() ?? null,
-        syncIntervalHours: settings?.syncIntervalHours ?? 24,
-      },
-      syncJobs: jobs,
-      unresolvedExternalItems: snapshot.unresolvedExternalItems,
+      products: snapshot.products.map(({ id, sellerStock, ozonStock }) => ({ id, sellerStock, ozonStock })),
+      productCount: snapshot.products.length,
+      preliminaryOrders: snapshot.preliminaryOrders,
+      profitBreakdown: snapshot.profitBreakdown,
+      cashFlow: snapshot.cashFlow,
+      actualCash: snapshot.actualCash,
+      dailyTrend: snapshot.dailyTrend,
+      recentPostings: snapshot.recentPostings.map(({ id, status, deliveredAt, orderDate, orderNumber, externalId, returnState }) => ({
+        id, status, deliveredAt, orderDate, orderNumber, externalId, returnState,
+      })),
+      pendingReturnActionCount: snapshot.returnRows.filter((row) =>
+        !isOzonWriteOffStatus(row.status, row.raw)
+        && (row.destination === "unknown" || (row.destination === "seller" && !row.receivedBySellerAt)),
+      ).length,
+      reconciliationErrorCount: snapshot.reconciliationErrors.length,
+      costingIssueCount: snapshot.costingIssues.length,
+      profitReconciliationIssueCount: snapshot.profitReconciliationIssues.length,
+      unrecognizedFinanceAmount: snapshot.unrecognizedFinanceAmount,
+      unresolvedExternalItemCount: snapshot.unresolvedExternalItems.length,
     };
   });
 }

@@ -153,7 +153,7 @@ export function UnmatchedItems() {
     void refresh();
   }, [refresh]);
   useEffect(() => {
-    requestJson("/api/products").then((value) => setProducts(productSelectOptions(value))).catch(() => setProducts([]));
+    requestJson("/api/product-options").then((value) => setProducts(productSelectOptions(value))).catch(() => setProducts([]));
   }, []);
   useEffect(() => {
     const refreshAfterSync = () => { void refresh(); };

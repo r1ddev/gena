@@ -181,7 +181,7 @@ export function Dashboard() {
   const visibleRecentOrders = useMemo(() => filterAndSortRows(recentOrders, dashboardOrderColumns, recentOrderFilters, recentOrderSort), [recentOrders, recentOrderFilters, recentOrderSort]);
   const recentOrderPagination = useMemo(() => paginateRows(visibleRecentOrders, recentOrderPage), [visibleRecentOrders, recentOrderPage]);
   const returnRows = findRows(overview?.returnRows ?? overview?.pendingReturns);
-  const pendingReturns = returnsNeedingAction(returnRows);
+  const pendingReturnCount = numeric(overview?.pendingReturnActionCount ?? returnsNeedingAction(returnRows).length);
   const stockSeller = overview?.sellerStockValue ?? overview?.sellerStock ?? overview?.myStockValue;
   const stockOzon = overview?.ozonStockValue ?? overview?.ozonStock;
   const sellerQuantity = stockSeller === undefined ? products.reduce((total, product) => total + numeric(product.sellerStock), 0) : numeric(stockSeller);
@@ -202,12 +202,12 @@ export function Dashboard() {
       incompleteProfitCount: numeric(day.incompleteProfitCount),
     }];
   });
-  const warnings = Array.isArray(overview?.reconciliationErrors) ? overview!.reconciliationErrors as unknown[] : [];
-  const costingIssues = Array.isArray(overview?.costingIssues) ? overview!.costingIssues as JsonRecord[] : [];
-  const profitReconciliationIssues = Array.isArray(overview?.profitReconciliationIssues) ? overview!.profitReconciliationIssues as JsonRecord[] : [];
+  const warningCount = numeric(overview?.reconciliationErrorCount ?? (Array.isArray(overview?.reconciliationErrors) ? overview.reconciliationErrors.length : 0));
+  const costingIssueCount = numeric(overview?.costingIssueCount ?? (Array.isArray(overview?.costingIssues) ? overview.costingIssues.length : 0));
+  const profitReconciliationIssueCount = numeric(overview?.profitReconciliationIssueCount ?? (Array.isArray(overview?.profitReconciliationIssues) ? overview.profitReconciliationIssues.length : 0));
   const unrecognizedFinanceAmount = numeric(overview?.unrecognizedFinanceAmount);
-  const unresolvedExternalItems = findRows(overview?.unresolvedExternalItems);
-  const unmatchedNotice = unmatchedItemsNotice(unresolvedExternalItems.length, unrecognizedFinanceAmount);
+  const unresolvedExternalItemCount = numeric(overview?.unresolvedExternalItemCount ?? findRows(overview?.unresolvedExternalItems).length);
+  const unmatchedNotice = unmatchedItemsNotice(unresolvedExternalItemCount, unrecognizedFinanceAmount);
 
   function updateRecentOrderSort(key: string) {
     setRecentOrderSort((current) => cycleTableSort(current, key));
@@ -248,7 +248,7 @@ export function Dashboard() {
               <div className="mini-stat"><span className="mini-stat-label"><span className="mini-dot" />Мой склад</span><span className="mini-stat-value">{new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 }).format(sellerQuantity)} шт.</span></div>
               <div className="mini-stat"><span className="mini-stat-label"><span className="mini-dot blue" />Склад Ozon</span><span className="mini-stat-value">{new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 }).format(ozonQuantity)} шт.</span></div>
               <div className="mini-stat"><span className="mini-stat-label"><span className="mini-dot orange" />Товаров в каталоге</span><span className="mini-stat-value">{displayValue(overview?.productCount ?? products.length)}</span></div>
-              <div className="mini-stat"><span className="mini-stat-label"><span className="mini-dot red" />Нужно разобраться</span><span className="mini-stat-value">{warnings.length + pendingReturns.length}</span></div>
+              <div className="mini-stat"><span className="mini-stat-label"><span className="mini-dot red" />Нужно разобраться</span><span className="mini-stat-value">{warningCount + pendingReturnCount}</span></div>
             </div>
           </section>
 
@@ -270,14 +270,14 @@ export function Dashboard() {
           <section className="panel">
             <div className="panel-head"><h2>Проверить</h2><AlertTriangle size={16} color="#b67a15" /></div>
             <div className="panel-body notice-list">
-              {warnings.length > 0 && <div className="notice critical"><AlertTriangle size={15} /><span>Есть {warnings.length} отрицательных остатка. Проверьте поставки и складские движения.</span></div>}
-              {costingIssues.length > 0 && <div className="notice critical"><AlertTriangle size={15} /><span>Прибыль не рассчитана: нет полученной закупочной себестоимости у {costingIssues.length} товаров. Проверьте приёмки.</span></div>}
-              {profitReconciliationIssues.length > 0 && <div className="notice"><AlertTriangle size={15} /><span>{profitReconciliationIssues.length} возвратов меняют остаток или требуют проверки количества; прибыль по ним требует сверки.</span></div>}
-              {pendingReturns.length > 0 && <div className="notice"><Clock3 size={15} /><span>{pendingReturns.length} возвратов ожидают обработки или подтверждения получения.</span></div>}
-              {warnings.length === 0 && pendingReturns.length === 0 && costingIssues.length === 0 && profitReconciliationIssues.length === 0 && <div className="empty-state" style={{ minHeight: 92, padding: 4 }}><div><div className="empty-title">Сейчас всё спокойно</div><p className="empty-description">Здесь появятся расхождения остатков и возвраты, требующие вашего действия.</p></div></div>}
-              {warnings.length > 0 && <Link href="/catalog" className="button secondary small">Проверить каталог</Link>}
-              {costingIssues.length > 0 && <Link href="/purchases" className="button secondary small">Проверить приёмки</Link>}
-              {pendingReturns.length > 0 && <Link href="/returns" className="button secondary small">Открыть возвраты</Link>}
+              {warningCount > 0 && <div className="notice critical"><AlertTriangle size={15} /><span>Есть {warningCount} отрицательных остатка. Проверьте поставки и складские движения.</span></div>}
+              {costingIssueCount > 0 && <div className="notice critical"><AlertTriangle size={15} /><span>Прибыль не рассчитана: нет полученной закупочной себестоимости у {costingIssueCount} товаров. Проверьте приёмки.</span></div>}
+              {profitReconciliationIssueCount > 0 && <div className="notice"><AlertTriangle size={15} /><span>{profitReconciliationIssueCount} возвратов меняют остаток или требуют проверки количества; прибыль по ним требует сверки.</span></div>}
+              {pendingReturnCount > 0 && <div className="notice"><Clock3 size={15} /><span>{pendingReturnCount} возвратов ожидают обработки или подтверждения получения.</span></div>}
+              {warningCount === 0 && pendingReturnCount === 0 && costingIssueCount === 0 && profitReconciliationIssueCount === 0 && <div className="empty-state" style={{ minHeight: 92, padding: 4 }}><div><div className="empty-title">Сейчас всё спокойно</div><p className="empty-description">Здесь появятся расхождения остатков и возвраты, требующие вашего действия.</p></div></div>}
+              {warningCount > 0 && <Link href="/catalog" className="button secondary small">Проверить каталог</Link>}
+              {costingIssueCount > 0 && <Link href="/purchases" className="button secondary small">Проверить приёмки</Link>}
+              {pendingReturnCount > 0 && <Link href="/returns" className="button secondary small">Открыть возвраты</Link>}
             </div>
           </section>
         </div>

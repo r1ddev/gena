@@ -207,7 +207,7 @@ function Field({ config, value, onChange, productOptions }: { config: FieldConfi
   const type = config.type ?? "text";
   const fieldClass = config.wide ? "field wide" : "field";
   if (type === "textarea") return <div className={fieldClass}><label htmlFor={config.name}>{config.label}</label><textarea id={config.name} value={value} placeholder={config.placeholder} required={config.required} onChange={(event) => onChange(event.target.value)} /></div>;
-  if (config.optionsFrom === "/api/products") return <div className={fieldClass}><label htmlFor={config.name}>{config.label}</label><ProductSelect id={config.name} value={value} products={productOptions} required={config.required} onChange={onChange} /></div>;
+  if (config.optionsFrom === "/api/product-options") return <div className={fieldClass}><label htmlFor={config.name}>{config.label}</label><ProductSelect id={config.name} value={value} products={productOptions} required={config.required} onChange={onChange} /></div>;
   if (type === "select") {
     const options = config.options ?? [];
     return <div className={fieldClass}><label htmlFor={config.name}>{config.label}</label><select id={config.name} value={value} required={config.required} onChange={(event) => onChange(event.target.value)}><option value="">Выберите…</option>{options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></div>;
@@ -342,8 +342,8 @@ export function ResourcePage({ config, actions, beforeTable, refreshKey, rowActi
     return () => window.removeEventListener(OZON_SYNC_COMPLETED_EVENT, loadServerFilterOptions);
   }, [config.filterOptionsUrl, loadServerFilterOptions, refreshKey]);
   useEffect(() => {
-    if (config.fields.some((field) => field.optionsFrom === "/api/products")) {
-      requestJson("/api/products").then((value) => setProductOptions(productSelectOptions(value))).catch(() => setProductOptions([]));
+    if (config.fields.some((field) => field.optionsFrom === "/api/product-options")) {
+      requestJson("/api/product-options").then((value) => setProductOptions(productSelectOptions(value))).catch(() => setProductOptions([]));
     }
   }, [config.fields]);
 

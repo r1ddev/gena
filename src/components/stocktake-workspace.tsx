@@ -82,7 +82,7 @@ export function StocktakeWorkspace() {
     catch (reason) { setRows([]); setLoadError(reason instanceof Error ? reason.message : "Не удалось загрузить инвентаризации"); }
     finally { setLoading(false); }
   }, []);
-  useEffect(() => { void refresh(); requestJson("/api/products").then((value) => setProducts(productSelectOptions(value))).catch(() => setProducts([])); }, [refresh]);
+  useEffect(() => { void refresh(); requestJson("/api/product-options").then((value) => setProducts(productSelectOptions(value))).catch(() => setProducts([])); }, [refresh]);
 
   async function create(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(""); setSuccess("");
