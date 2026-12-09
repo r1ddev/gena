@@ -241,7 +241,7 @@ function DailyProfitChart({ days }: { days: AnalyticsChartDay[] }) {
   const chartDays = days.map((day) => ({ ...day, profitRubles: day.profitCents / 100 }));
   const totalProfitCents = days.reduce((total, day) => total + day.profitCents, 0);
   const incompleteCount = days.reduce((total, day) => total + day.incompleteProfitCount, 0);
-  return <section className="panel analytics-chart-panel">
+  return <section className="panel analytics-chart-panel analytics-daily-profit-panel">
     <div className="panel-head"><div><h2>Прибыль по товарам</h2><span className="small-note">За выбранный период</span></div></div>
     <div className="panel-body analytics-chart-body">
       <div className="analytics-chart-total"><span>Итого <b className={totalProfitCents < 0 ? "negative" : "positive"}>{moneyFormat.format(totalProfitCents / 100)} ₽</b></span></div>
