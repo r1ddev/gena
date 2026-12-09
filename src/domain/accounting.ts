@@ -214,16 +214,38 @@ export function isPostingRecognized(posting: PostingInput, items: PostingItemInp
 }
 
 export function calculateAccounting(input: AccountingInput, now = new Date()): AccountingResult {
+  type PostingItem = AccountingInput["postingItems"][number];
+  const postingItemsByPostingId = new Map<string, PostingItem[]>();
+  const postingItemsBySku = new Map<string, PostingItem[]>();
+  const postingItemsByProductId = new Map<string, PostingItem[]>();
+  const postingItemIndexKey = (postingId: string, value: string | null | undefined) =>
+    JSON.stringify([postingId, value === undefined ? { missing: true } : value]);
+  const addToPostingItemIndex = (index: Map<string, PostingItem[]>, key: string, item: PostingItem) => {
+    const items = index.get(key);
+    if (items) items.push(item);
+    else index.set(key, [item]);
+  };
+  for (const item of input.postingItems) {
+    addToPostingItemIndex(postingItemsByPostingId, item.postingId, item);
+    addToPostingItemIndex(postingItemsBySku, postingItemIndexKey(item.postingId, item.ozonSku), item);
+    addToPostingItemIndex(postingItemsByProductId, postingItemIndexKey(item.postingId, item.productId), item);
+  }
+  const itemsForPosting = (postingId: string) => postingItemsByPostingId.get(postingId) ?? [];
+  const hasCompleteMapping = (posting: AccountingInput["postings"][number]) =>
+    posting.accountingEnabled !== undefined
+      ? posting.accountingEnabled
+      : hasAccountablePostingItems(itemsForPosting(posting.id));
+
   const productById = new Map(input.products.map((product) => [product.id, product]));
   const postingById = new Map(input.postings.map((posting) => [posting.id, posting]));
   const recognizedPostings = new Set(
     input.postings.filter((posting) => {
-      const items = input.postingItems.filter((item) => item.postingId === posting.id && isAccountableItem(item));
-      return hasCompleteProductMapping(posting, input.postingItems) && isRecognized(posting, items, now);
+      const items = itemsForPosting(posting.id).filter(isAccountableItem);
+      return hasCompleteMapping(posting) && isRecognized(posting, items, now);
     }).map((posting) => posting.id),
   );
   const mappablePostingIds = new Set(
-    input.postings.filter((posting) => hasCompleteProductMapping(posting, input.postingItems)).map((posting) => posting.id),
+    input.postings.filter(hasCompleteMapping).map((posting) => posting.id),
   );
 
   const receivedByProduct = new Map<string, Decimal>();
@@ -299,7 +321,7 @@ export function calculateAccounting(input: AccountingInput, now = new Date()): A
   const soldQuantityByPostingProduct = new Map<string, Decimal>();
   for (const posting of input.postings) {
     if (!mappablePostingIds.has(posting.id)) continue;
-    for (const item of input.postingItems.filter((candidate) => candidate.postingId === posting.id)) {
+    for (const item of itemsForPosting(posting.id)) {
       if (item.movementEnabled === false || !isAccountableItem(item)) continue;
       const saleAt = posting.deliveredAt ?? (isMarketplaceBuyoutItem(posting, item) ? item.marketplaceBuyoutAt ?? posting.marketplaceBuyoutAt : null);
       if (!saleAt || !isEffectiveAt(saleAt, now)) continue;
@@ -389,7 +411,7 @@ export function calculateAccounting(input: AccountingInput, now = new Date()): A
   };
   for (const posting of input.postings) {
     if (!mappablePostingIds.has(posting.id)) continue;
-    const items = input.postingItems.filter((candidate) => candidate.postingId === posting.id && isAccountableItem(candidate));
+    const items = itemsForPosting(posting.id).filter(isAccountableItem);
     const recognizedQuantityByProduct = new Map<string, Decimal>();
     const nominalQuantityByProduct = new Map<string, Decimal>();
     for (const item of items) {
@@ -533,10 +555,9 @@ export function calculateAccounting(input: AccountingInput, now = new Date()): A
     const category = accrual.category?.toUpperCase();
     if (!mappablePostingIds.has(posting.id)) return false;
     if (category === "ITEM") {
-      const candidates = input.postingItems.filter((item) =>
-        item.postingId === posting.id &&
-        (accrual.ozonSku ? item.ozonSku === accrual.ozonSku : item.productId === accrual.productId),
-      );
+      const candidates = accrual.ozonSku
+        ? postingItemsBySku.get(postingItemIndexKey(posting.id, accrual.ozonSku)) ?? []
+        : postingItemsByProductId.get(postingItemIndexKey(posting.id, accrual.productId)) ?? [];
       if (!candidates.length || candidates.some((item) => !isAccountableItem(item))) return false;
       if (isCancelled(posting)) return true;
       return candidates.every((item) => isRecognizedItem(posting, item, now));
@@ -547,7 +568,7 @@ export function calculateAccounting(input: AccountingInput, now = new Date()): A
   const nominallyCompletePostingIds = new Set(input.postings.filter((posting) => {
     if (!mappablePostingIds.has(posting.id)) return false;
     if (isCancelled(posting)) return true;
-    const items = input.postingItems.filter((item) => item.postingId === posting.id && isAccountableItem(item));
+    const items = itemsForPosting(posting.id).filter(isAccountableItem);
     return items.length > 0 && items.every((item) => isNominallySoldItem(posting, item, now));
   }).map((posting) => posting.id));
   const nominalOrderFinance = orderFinance.filter((accrual) => {
@@ -556,18 +577,19 @@ export function calculateAccounting(input: AccountingInput, now = new Date()): A
     if (!posting || !mappablePostingIds.has(posting.id)) return false;
     if (isCancelled(posting)) return true;
     if (accrual.category?.toUpperCase() === "ITEM") {
-      const candidates = input.postingItems.filter((item) =>
-        item.postingId === posting.id &&
-        (accrual.ozonSku ? item.ozonSku === accrual.ozonSku : item.productId === accrual.productId),
-      );
+      const candidates = accrual.ozonSku
+        ? postingItemsBySku.get(postingItemIndexKey(posting.id, accrual.ozonSku)) ?? []
+        : postingItemsByProductId.get(postingItemIndexKey(posting.id, accrual.productId)) ?? [];
       return candidates.length > 0 && candidates.every((item) => isAccountableItem(item) && isNominallySoldItem(posting, item, now));
     }
     return nominallyCompletePostingIds.has(posting.id);
   });
+  const orderFinanceSet = new Set(orderFinance);
+  const recognizedFinanceSet = new Set(recognizedFinance);
   const isOrderAccrual = (accrual: AccountingInput["financeAccruals"][number]) => accrual.sourceGroup === "orders"
-    || (!accrual.sourceGroup && orderFinance.includes(accrual) && !accrual.isOzonWriteoffCompensation);
+    || (!accrual.sourceGroup && orderFinanceSet.has(accrual) && !accrual.isOzonWriteoffCompensation);
   const pendingOrderFinance = input.financeAccruals.filter((accrual) =>
-    isOrderAccrual(accrual) && !recognizedFinance.includes(accrual) && isEffectiveAt(accrual.accrualDate, now),
+    isOrderAccrual(accrual) && !recognizedFinanceSet.has(accrual) && isEffectiveAt(accrual.accrualDate, now),
   );
   const recognizedFinanceAmount = sum(recognizedFinance.map((accrual) => d(accrual.amount)));
   const recognizedOzonWriteoffCompensation = sum(recognizedFinance

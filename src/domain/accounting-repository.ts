@@ -37,6 +37,13 @@ import { buildCatalogProductWhitelist, isCatalogProduct, isFinanceRowOutsideCata
 import { matchOzonCompensationReports } from "@/ozon/compensation";
 import { cacheUserData } from "@/server/user-data-cache";
 
+const moscowDatePartsFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Moscow",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 export async function getAccountingSnapshot(userId: string, now = new Date(), includeAddedCostRates = false, includeFullDailyTrend = false) {
   if (process.env.PGAPPNAME === "gena-worker") {
     return buildAccountingSnapshot(userId, now, includeAddedCostRates, includeFullDailyTrend);
@@ -393,12 +400,7 @@ async function buildAccountingSnapshot(userId: string, now: Date, includeAddedCo
     unitCostByProduct,
   });
   const dateKey = (date: Date) => {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Europe/Moscow",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(date);
+    const parts = moscowDatePartsFormatter.formatToParts(date);
     const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
     return `${values.year}-${values.month}-${values.day}`;
   };

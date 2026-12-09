@@ -1,13 +1,15 @@
 import { getAccountingSnapshot } from "@/domain/accounting-repository";
 import { handleLocalGet } from "../_lib/http";
 
+const moscowDatePartsFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Europe/Moscow",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 function moscowDateKey(value: Date) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Europe/Moscow",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(value);
+  const parts = moscowDatePartsFormatter.formatToParts(value);
   const fields = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
   return `${fields.year}-${fields.month}-${fields.day}`;
 }
