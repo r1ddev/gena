@@ -6,6 +6,8 @@ const MAX_CACHE_ENTRIES = 64;
 const GLOBAL_STATE_KEY = "__genaUserDataCacheState";
 
 type CacheEntry = { expiresAt: number; value: unknown };
+export type UserDataCacheStatus = "disabled" | "hit" | "in-flight" | "miss";
+export type UserDataCacheObserver = (status: UserDataCacheStatus, loaderDurationMs?: number) => void;
 type CacheState = {
   entries: Map<string, CacheEntry>;
   inFlight: Map<string, Promise<unknown>>;
@@ -83,8 +85,21 @@ function startInvalidationListener() {
   );
 }
 
-export async function cacheUserData<T>(userId: string, key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
-  if (ttlMs <= 0) return load();
+export async function cacheUserData<T>(
+  userId: string,
+  key: string,
+  ttlMs: number,
+  load: () => Promise<T>,
+  observe?: UserDataCacheObserver,
+): Promise<T> {
+  if (ttlMs <= 0) {
+    const loadStartedAt = performance.now();
+    try {
+      return await load();
+    } finally {
+      observe?.("disabled", Math.round(performance.now() - loadStartedAt));
+    }
+  }
   startInvalidationListener();
 
   const scopedKey = `${userId}\n${key}`;
@@ -93,25 +108,36 @@ export async function cacheUserData<T>(userId: string, key: string, ttlMs: numbe
   if (cached && cached.expiresAt > now) {
     state.entries.delete(scopedKey);
     state.entries.set(scopedKey, cached);
+    observe?.("hit");
     return cached.value as T;
   }
   if (cached) state.entries.delete(scopedKey);
 
   const pending = state.inFlight.get(scopedKey);
-  if (pending) return pending as Promise<T>;
+  if (pending) {
+    observe?.("in-flight");
+    return pending as Promise<T>;
+  }
 
+  observe?.("miss");
   const epoch = state.epoch;
   const userEpoch = state.userEpochs.get(userId) ?? 0;
-  const request = Promise.resolve().then(load).then((value) => {
-    if (epoch === state.epoch && userEpoch === (state.userEpochs.get(userId) ?? 0)) {
-      while (state.entries.size >= MAX_CACHE_ENTRIES) {
-        const oldestKey = state.entries.keys().next().value;
-        if (oldestKey === undefined) break;
-        state.entries.delete(oldestKey);
+  const request = Promise.resolve().then(async () => {
+    const loadStartedAt = performance.now();
+    try {
+      const value = await load();
+      if (epoch === state.epoch && userEpoch === (state.userEpochs.get(userId) ?? 0)) {
+        while (state.entries.size >= MAX_CACHE_ENTRIES) {
+          const oldestKey = state.entries.keys().next().value;
+          if (oldestKey === undefined) break;
+          state.entries.delete(oldestKey);
+        }
+        state.entries.set(scopedKey, { value, expiresAt: Date.now() + ttlMs });
       }
-      state.entries.set(scopedKey, { value, expiresAt: Date.now() + ttlMs });
+      return value;
+    } finally {
+      observe?.("miss", Math.round(performance.now() - loadStartedAt));
     }
-    return value;
   });
   state.inFlight.set(scopedKey, request);
   try {

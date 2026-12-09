@@ -2,7 +2,7 @@ import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 import { ZodError, type ZodType } from "zod";
 import { getAuthenticatedUser } from "@/security/auth";
-import { cacheUserData, invalidateUserDataCache } from "@/server/user-data-cache";
+import { cacheUserData, invalidateUserDataCache, type UserDataCacheStatus } from "@/server/user-data-cache";
 
 const DEFAULT_SERVER_CACHE_TTL_MS = 30_000;
 
@@ -75,16 +75,43 @@ export async function handleLocalGet<T>(
   operation: (userId: string) => Promise<T>,
   options: { cacheTtlMs?: number } = {},
 ) {
+  const startedAt = performance.now();
+  let cacheStatus: UserDataCacheStatus | "not-started" = "not-started";
+  let loaderDurationMs: number | undefined;
+  const logSlowRead = (statusCode: number) => {
+    const durationMs = Math.round(performance.now() - startedAt);
+    if (durationMs < 100) return;
+    console.info("[api-read-timing]", JSON.stringify({
+      method: "GET",
+      path: new URL(request.url).pathname,
+      status: statusCode,
+      cache: cacheStatus,
+      durationMs,
+      ...(loaderDurationMs === undefined ? {} : { loaderDurationMs }),
+    }));
+  };
+
   try {
     const user = await getAuthenticatedUser(request);
-    if (!user) return json({ error: "Для продолжения войдите в аккаунт." }, 401);
+    if (!user) {
+      const response = json({ error: "Для продолжения войдите в аккаунт." }, 401);
+      logSlowRead(401);
+      return response;
+    }
     const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_SERVER_CACHE_TTL_MS;
     const url = new URL(request.url);
     const key = `${url.pathname}${url.search}`;
-    const data = await cacheUserData(user.id, key, cacheTtlMs, () => operation(user.id));
-    return json(data);
+    const data = await cacheUserData(user.id, key, cacheTtlMs, () => operation(user.id), (status, durationMs) => {
+      cacheStatus = status;
+      if (durationMs !== undefined) loaderDurationMs = durationMs;
+    });
+    const response = json(data);
+    logSlowRead(200);
+    return response;
   } catch (error) {
-    return errorResponse(error);
+    const response = errorResponse(error);
+    logSlowRead(response.status);
+    return response;
   }
 }
 
