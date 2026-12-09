@@ -261,7 +261,7 @@ export async function GET(request: Request) {
       }
     }
     return { items: [...uniqueProducts.values()], sourceCounts };
-  });
+  }, { cacheTtlMs: 0 });
 }
 
 export async function PATCH(request: Request) {

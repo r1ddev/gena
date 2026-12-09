@@ -19,7 +19,7 @@ export async function GET(request: Request) {
     const items = [...new Map([...active, ...recent].map((item) => [item.id, item])).values()]
       .sort((first, second) => second.requestedAt.getTime() - first.requestedAt.getTime());
     return { items };
-  });
+  }, { cacheTtlMs: 0 });
 }
 
 export async function POST(request: Request) {

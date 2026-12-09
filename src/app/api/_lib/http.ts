@@ -2,6 +2,9 @@ import { isIP } from "node:net";
 import { NextResponse } from "next/server";
 import { ZodError, type ZodType } from "zod";
 import { getAuthenticatedUser } from "@/security/auth";
+import { cacheUserData, invalidateUserDataCache } from "@/server/user-data-cache";
+
+const DEFAULT_SERVER_CACHE_TTL_MS = 30_000;
 
 const localHosts = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
@@ -67,11 +70,19 @@ export function errorResponse(error: unknown) {
   return json({ error: message, message }, status);
 }
 
-export async function handleLocalGet<T>(request: Request, operation: (userId: string) => Promise<T>) {
+export async function handleLocalGet<T>(
+  request: Request,
+  operation: (userId: string) => Promise<T>,
+  options: { cacheTtlMs?: number } = {},
+) {
   try {
     const user = await getAuthenticatedUser(request);
     if (!user) return json({ error: "Для продолжения войдите в аккаунт." }, 401);
-    return json(await operation(user.id));
+    const cacheTtlMs = options.cacheTtlMs ?? DEFAULT_SERVER_CACHE_TTL_MS;
+    const url = new URL(request.url);
+    const key = `${url.pathname}${url.search}`;
+    const data = await cacheUserData(user.id, key, cacheTtlMs, () => operation(user.id));
+    return json(data);
   } catch (error) {
     return errorResponse(error);
   }
@@ -89,7 +100,9 @@ export async function requireAuthenticatedUser(request: Request) {
 
 export async function requireAuthenticatedMutation(request: Request) {
   assertLocalMutation(request);
-  return requireAuthenticatedUser(request);
+  const userId = await requireAuthenticatedUser(request);
+  invalidateUserDataCache(userId);
+  return userId;
 }
 
 export async function parseBody<T>(request: Request, schema: ZodType<T>): Promise<T> {

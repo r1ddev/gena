@@ -24,5 +24,5 @@ export async function GET(request: Request) {
       syncJobs: jobs,
       unresolvedExternalItems: snapshot.unresolvedExternalItems,
     };
-  });
+  }, { cacheTtlMs: 0 });
 }

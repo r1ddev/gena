@@ -274,6 +274,13 @@
       "when": 1795000527837,
       "tag": "0038_purchase_batches",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796801618000,
+      "tag": "0039_server_cache_invalidation",
+      "breakpoints": true
     }
   ]
 }
