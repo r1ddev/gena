@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { LoaderCircle } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, Brush, CartesianGrid, Cell, ComposedChart, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from "recharts";
 import { asRecord, requestJson } from "./api";
+import { groupProfitCalendar, type ProfitCalendarPoint, type ProfitGrouping } from "../domain/profit-calendar";
 
 type TrendDay = { date: string; sentUnits: number; purchasedUnits: number; profitCents: number; incompleteProfitCount: number };
 type AnalyticsChartDay = TrendDay & {
@@ -228,8 +229,16 @@ function UnitsTooltip({ active, payload }: TooltipContentProps) {
   </div>;
 }
 
-function DailyProfitTooltip({ active, payload }: TooltipContentProps) {
-  const day = payload?.[0]?.payload as AnalyticsChartDay | undefined;
+function profitPeriodLabel(date: string, grouping: ProfitGrouping, periodEnd: string) {
+  if (grouping === "week") return `${fullDate(date)} — ${fullDate(periodEnd)}`;
+  if (grouping === "month") return new Intl.DateTimeFormat("ru-RU", {
+    month: "long", year: "numeric", timeZone: "Europe/Moscow",
+  }).format(new Date(`${date}T12:00:00Z`));
+  return fullDate(date);
+}
+
+function DailyProfitTooltip({ active, payload, grouping }: TooltipContentProps & { grouping: ProfitGrouping }) {
+  const day = payload?.[0]?.payload as ProfitCalendarPoint | undefined;
   if (!active || !day) return null;
   const visibleKeys = new Set((payload ?? []).map((entry) => String(entry.dataKey ?? "")));
   const profit = day.profitCents / 100;
@@ -237,9 +246,9 @@ function DailyProfitTooltip({ active, payload }: TooltipContentProps) {
   const value = `${profit < 0 ? "−" : profit > 0 ? "+" : ""}${moneyFormat.format(Math.abs(profit))} ₽`;
   const averageProfit = day.averageProfitCents == null ? null : day.averageProfitCents / 100;
   return <div className="analytics-tooltip">
-    <strong>{fullDate(day.date)}</strong>
+    <strong>{profitPeriodLabel(day.date, grouping, day.periodEnd)}</strong>
     {visibleKeys.has("profitRubles") && <span>{label} <b className={profit < 0 ? "negative" : "positive"}>{value}</b></span>}
-    {visibleKeys.has("averageProfitRubles") && averageProfit !== null && <span>Среднее за {day.averageWindowDays} дн. <b className={averageProfit < 0 ? "negative" : "positive"}>{averageProfit < 0 ? "−" : averageProfit > 0 ? "+" : ""}{moneyFormat.format(Math.abs(averageProfit))} ₽</b></span>}
+    {visibleKeys.has("averageProfitRubles") && averageProfit !== null && <span>{grouping === "day" ? "Среднее" : "Сглаженная сумма"} за {day.averageWindowDays} дн. <b className={averageProfit < 0 ? "negative" : "positive"}>{averageProfit < 0 ? "−" : averageProfit > 0 ? "+" : ""}{moneyFormat.format(Math.abs(averageProfit))} ₽</b></span>}
     {day.incompleteProfitCount > 0 && <span>Без себестоимости <b>{countFormat.format(day.incompleteProfitCount)}</b></span>}
   </div>;
 }
@@ -247,32 +256,42 @@ function DailyProfitTooltip({ active, payload }: TooltipContentProps) {
 function DailyProfitChart({ days, smoothingDays }: { days: AnalyticsChartDay[]; smoothingDays: number | null }) {
   const tooltip = useChartTooltipTrigger();
   const series = useSeriesVisibility();
-  const chartDays = days.map((day) => ({
+  const [grouping, setGrouping] = useState<ProfitGrouping>("day");
+  const periods = useMemo(() => groupProfitCalendar(days, grouping), [days, grouping]);
+  const chartDays = periods.map((day) => ({
     ...day,
     profitRubles: day.profitCents / 100,
     averageProfitRubles: day.averageProfitCents == null ? null : day.averageProfitCents / 100,
   }));
   const legendItems: ChartSeries[] = smoothingDays
-    ? [{ key: "averageProfitRubles", label: `Среднее за ${smoothingDays} дней`, color: "#16885f", dashed: true }]
+    ? [{ key: "averageProfitRubles", label: `${grouping === "day" ? "Среднее" : "Сглаженная сумма"} за ${smoothingDays} дн.`, color: "#16885f", dashed: true }]
     : [];
   const totalProfitCents = days.reduce((total, day) => total + day.profitCents, 0);
   const incompleteCount = days.reduce((total, day) => total + day.incompleteProfitCount, 0);
   return <section className="panel analytics-chart-panel analytics-daily-profit-panel">
-    <div className="panel-head"><div><h2>Прибыль по товарам</h2><span className="small-note">За выбранный период{smoothingDays ? ` · пунктир — среднее за ${smoothingDays} дн.` : ""}</span></div></div>
+    <div className="panel-head"><div><h2>Прибыль по товарам</h2><span className="small-note">За выбранный период{smoothingDays ? ` · пунктир — ${grouping === "day" ? "среднее" : "сумма дневных средних"} за ${smoothingDays} дн.` : ""}</span></div></div>
     <div className="panel-body analytics-chart-body">
+      <div className="analytics-profit-grouping" role="group" aria-label="Группировка прибыли">
+        {([["day", "По дням"], ["week", "По неделям"], ["month", "По месяцам"]] as const).map(([value, label]) =>
+          <button key={value} type="button" className={`button small${grouping === value ? "" : " secondary"}`}
+            aria-pressed={grouping === value} onClick={() => setGrouping(value)}>{label}</button>)}
+      </div>
+      {grouping !== "day" && <p className="small-note">{grouping === "week" ? "Неделя с понедельника по воскресенье" : "Месяц с первого до последнего числа"}. На краях периода учитываются выбранные даты.</p>}
       <div className="analytics-chart-total"><span>Итого <b className={totalProfitCents < 0 ? "negative" : "positive"}>{moneyFormat.format(totalProfitCents / 100)} ₽</b></span></div>
       <div ref={tooltip.canvasRef} className="analytics-chart-canvas" onPointerEnter={tooltip.onPointerEnter} onTouchStart={tooltip.onTouchStart} onTouchMove={tooltip.onTouchMove} onTouchEnd={tooltip.onTouchEnd} onTouchCancel={tooltip.onTouchCancel}>
         <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={{ width: 600, height: 270 }}>
           <ComposedChart data={chartDays} margin={{ top: 10, right: 12, bottom: 4, left: -4 }}>
             <CartesianGrid vertical={false} stroke="#e8ede9" />
-            <XAxis dataKey="date" tickFormatter={(date: string) => dateLabel(date)} interval="preserveStartEnd" minTickGap={18} tick={{ fill: "#839088", fontSize: 11 }} tickLine={false} axisLine={{ stroke: "#dfe6e1" }} tickMargin={9} height={32} />
+            <XAxis dataKey="date" tickFormatter={(date: string) => grouping === "month"
+              ? new Intl.DateTimeFormat("ru-RU", { month: "short", year: "2-digit", timeZone: "Europe/Moscow" }).format(new Date(`${date}T12:00:00Z`))
+              : dateLabel(date)} interval="preserveStartEnd" minTickGap={18} tick={{ fill: "#839088", fontSize: 11 }} tickLine={false} axisLine={{ stroke: "#dfe6e1" }} tickMargin={9} height={32} />
             <YAxis width={48} tickCount={5} allowDecimals={Boolean(smoothingDays)} tickFormatter={(value: number) => `${compactMoneyFormat.format(value)} ₽`} tick={{ fill: "#839088", fontSize: 11 }} tickLine={false} axisLine={false} />
             <ReferenceLine y={0} stroke="#8e9992" strokeWidth={1.5} />
-            <Tooltip active={tooltip.active} trigger={tooltip.trigger} content={DailyProfitTooltip} cursor={{ fill: "rgba(22, 136, 95, .08)" }} isAnimationActive={false} />
+            <Tooltip active={tooltip.active} trigger={tooltip.trigger} content={(props) => <DailyProfitTooltip {...props} grouping={grouping} />} cursor={{ fill: "rgba(22, 136, 95, .08)" }} isAnimationActive={false} />
             <Bar dataKey="profitRubles" name="Результат" maxBarSize={22} radius={[3, 3, 3, 3]} isAnimationActive={false}>
               {chartDays.map((day) => <Cell key={day.date} fill={day.profitCents < 0 ? "#d96565" : "#2d9a70"} />)}
             </Bar>
-            {smoothingDays && series.isVisible("averageProfitRubles") && <Line dataKey="averageProfitRubles" name={`Среднее · ${smoothingDays} дн.`} type="monotone" stroke="#16885f" strokeWidth={2} strokeDasharray="6 4" dot={false} activeDot={{ r: 4, strokeWidth: 1 }} connectNulls isAnimationActive={false} />}
+            {smoothingDays && series.isVisible("averageProfitRubles") && <Line dataKey="averageProfitRubles" name={`${grouping === "day" ? "Среднее" : "Сглаженная сумма"} · ${smoothingDays} дн.`} type="monotone" stroke="#16885f" strokeWidth={2} strokeDasharray="6 4" dot={false} activeDot={{ r: 4, strokeWidth: 1 }} connectNulls isAnimationActive={false} />}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
