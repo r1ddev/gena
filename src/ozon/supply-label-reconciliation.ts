@@ -27,7 +27,7 @@ type LabelOperationResponse = {
 const execFile = promisify(execFileCallback);
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const asString = (value: unknown) => value === undefined || value === null ? "" : String(value);
-const CARGO_LABEL_FORMAT_VERSION = 7;
+const CARGO_LABEL_FORMAT_VERSION = 8;
 const MIN_REUSABLE_CARGO_LABEL_FORMAT_VERSION = 6;
 
 async function pdfPageToPng(pdf: Buffer, resolution = 203) {
@@ -175,7 +175,8 @@ export async function reconcileOzonSupplyLabels(
       .where(and(eq(supplyCargoLabels.userId, userId), eq(supplyCargoLabels.supplyId, cargo.localSupplyId), eq(supplyCargoLabels.cargoId, cargo.cargoId)))
       .limit(1);
 
-    if (label?.labelPng && label.formatVersion >= MIN_REUSABLE_CARGO_LABEL_FORMAT_VERSION) {
+    const requiredVersion = onlySupplyId ? CARGO_LABEL_FORMAT_VERSION : MIN_REUSABLE_CARGO_LABEL_FORMAT_VERSION;
+    if (label?.labelPng && label.formatVersion >= requiredVersion) {
       labelsReused += 1;
       continue;
     }

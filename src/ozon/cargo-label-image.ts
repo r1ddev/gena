@@ -53,16 +53,18 @@ async function applyBarcode(png: Buffer, source: Buffer) {
     throw new Error("Формат исходного штрихкода Ozon изменился.");
   }
   const scale = metadata.width / 600;
-  const region = { left: Math.round(78 * scale), top: Math.round(700 * scale),
-    width: Math.round(439 * scale), height: Math.round(250 * scale) };
+  const region = { left: 0, top: Math.round(700 * scale),
+    width: metadata.width, height: Math.min(metadata.height - Math.round(700 * scale), Math.round(250 * scale)) };
   const { data, info } = await sharp(oriented).extract(region).threshold(160).greyscale().raw().toBuffer({ resolveWithObject: true });
   let bestStart = -1, bestLength = 0, runStart = -1;
   for (let y = 0; y <= info.height; y += 1) {
-    let black = 0;
+    let black = 0, transitions = 0;
     if (y < info.height) for (let x = 0; x < info.width; x += 1) {
-      if (data[y * info.width + x] < 128) black += 1;
+      const current = data[y * info.width + x] < 128;
+      if (current) black += 1;
+      if (x > 0 && current !== (data[y * info.width + x - 1] < 128)) transitions += 1;
     }
-    if (black >= info.width * 0.35) {
+    if (transitions >= 20 && black >= info.width * 0.1 && black <= info.width * 0.8) {
       if (runStart < 0) runStart = y;
     } else if (runStart >= 0) {
       if (y - runStart > bestLength) { bestStart = runStart; bestLength = y - runStart; }
@@ -70,10 +72,19 @@ async function applyBarcode(png: Buffer, source: Buffer) {
     }
   }
   if (bestLength < 20 * scale) throw new Error("В исходной этикетке не найден штрихкод.");
-  const bars = await sharp(oriented).extract({ left: region.left, top: region.top + bestStart,
-    width: info.width, height: bestLength }).resize({ width: 349, height: 58, fit: "fill", kernel: "nearest" })
+  let barLeft = info.width, barRight = -1;
+  for (let x = 0; x < info.width; x += 1) {
+    let black = 0;
+    for (let y = bestStart; y < bestStart + bestLength; y += 1) {
+      if (data[y * info.width + x] < 128) black += 1;
+    }
+    if (black >= bestLength * 0.8) { barLeft = Math.min(barLeft, x); barRight = x; }
+  }
+  if (barRight < barLeft) throw new Error("В исходной этикетке не найден штрихкод.");
+  const bars = await sharp(oriented).extract({ left: barLeft, top: region.top + bestStart,
+    width: barRight - barLeft + 1, height: bestLength }).resize({ width: 329, height: 58, fit: "fill", kernel: "nearest" })
     .threshold(160).png().toBuffer();
-  const digitsTop = bestStart + bestLength + 1;
+  const digitsTop = bestStart + bestLength + Math.max(1, Math.round(scale));
   const digitsHeight = Math.min(info.height - digitsTop, Math.round(60 * scale));
   if (digitsHeight <= 0) throw new Error("В исходной этикетке не найдены цифры штрихкода.");
   const digitsData = await sharp(oriented).extract({ left: region.left, top: region.top + digitsTop,
@@ -92,7 +103,7 @@ async function applyBarcode(png: Buffer, source: Buffer) {
   const white = await sharp({ create: { width: 349, height: 90, channels: 3, background: "#fff" } }).png().toBuffer();
   return sharp(png).composite([
     { input: white, left: 0, top: 1190 },
-    { input: bars, left: 0, top: 1190 },
+    { input: bars, left: 10, top: 1190 },
     { input: digits, left: Math.floor((349 - digitWidth) / 2), top: 1248 + Math.floor((32 - digitHeight) / 2) },
   ]).png().withMetadata({ density: 300 }).toBuffer();
 }

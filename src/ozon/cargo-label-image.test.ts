@@ -14,6 +14,21 @@ async function sourceLabel(scale: number) {
 }
 
 describe("cargo label formatting", () => {
+  it("keeps both ends of a barcode that spans beyond the usual position", async () => {
+    const bars = Array.from({ length: 70 }, (_, i) =>
+      `<rect x="${35 + i * 8}" y="765" width="3" height="85"/>`).join("");
+    const page = await sharp(Buffer.from(`<svg width="1200" height="1920" viewBox="0 0 600 960">
+      <rect width="600" height="960" fill="white"/><g fill="black">
+      <rect x="148" y="0" width="2" height="740"/><rect x="0" y="739" width="600" height="2"/>
+      ${bars}<text x="185" y="879" font-size="24">1022134267711000</text></g></svg>`)).png().toBuffer();
+    const output = await formatCargoLabelPng(await sourceLabel(1), page);
+    const row = await sharp(output).extract({ left: 0, top: 1215, width: 349, height: 1 }).greyscale().raw().toBuffer();
+    const starts = [...row].filter((value, x) => value < 128 && (x === 0 || row[x - 1] >= 128));
+    expect(starts).toHaveLength(70);
+    expect(row[0]).toBe(255);
+    expect(row[348]).toBe(255);
+  });
+
   it.each(["portrait", "landscape"])("formats a %s Ozon page with a crisp barcode", async (orientation) => {
     const orient = async (buffer: Buffer) => orientation === "landscape" ? sharp(buffer).rotate(270).png().toBuffer() : buffer;
     const output = await formatCargoLabelPng(await orient(await sourceLabel(1)), await orient(await sourceLabel(2)));
