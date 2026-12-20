@@ -14,6 +14,18 @@ async function sourceLabel(scale: number) {
 }
 
 describe("cargo label formatting", () => {
+  it("keeps the dark cross-dock heading beside the destination text", async () => {
+    const page = await sharp(Buffer.from(`<svg width="600" height="960">
+      <rect width="600" height="960" fill="white"/><g fill="black">
+      <rect x="148" y="0" width="2" height="740"/><rect x="543" y="139" width="57" height="600"/>
+      <rect x="0" y="739" width="600" height="2"/>
+      ${Array.from({ length: 60 }, (_, i) => `<rect x="${90 + i * 7}" y="765" width="3" height="85"/>`).join("")}
+      <text x="185" y="879" font-size="24">1022134267711000</text></g></svg>`)).png().toBuffer();
+    const output = await formatCargoLabelPng(page, await sharp(page).resize(1200, 1920).png().toBuffer());
+    const pixel = await sharp(output).extract({ left: 310, top: 200, width: 1, height: 1 }).greyscale().raw().toBuffer();
+    expect(pixel[0]).toBeLessThan(128);
+  });
+
   it("keeps both ends of a barcode that spans beyond the usual position", async () => {
     const bars = Array.from({ length: 70 }, (_, i) =>
       `<rect x="${35 + i * 8}" y="765" width="3" height="85"/>`).join("");

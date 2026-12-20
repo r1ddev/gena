@@ -134,13 +134,21 @@ export async function formatCargoLabelPng(png: Buffer, highResolutionPage: Buffe
   handoffBottom = Math.min(700, Math.max(handoffBottom + 9, handoffTop + 1));
   const crop = (left: number, top: number, width: number, height: number) =>
     sharp(normalized).extract({ left, top, width, height }).png().toBuffer();
+  const newHeader = async () => {
+    const [destination, heading] = await Promise.all([
+      sharp(normalized).extract({ left: 461, top: 139, width: 82, height: 600 }).resize({ height: 440, kernel: "nearest" }).png().toBuffer(),
+      sharp(normalized).extract({ left: 543, top: 139, width: 57, height: 600 }).resize({ height: 440, kernel: "nearest" }).png().toBuffer(),
+    ]);
+    return sharp({ create: { width: 139, height: 440, channels: 3, background: "#fff" } })
+      .composite([{ input: destination, left: 37, top: 0 }, { input: heading, left: 97, top: 0 }]).png().toBuffer();
+  };
   const blankBarcode = await sharp({ create: { width: 349, height: 90, channels: 3, background: "#fff" } }).png().toBuffer();
   const [supplyCode, supplyCaption, headerIcon, headerText, handoffPoint, cargoId, supplier] = await Promise.all([
     newLayout ? crop(350, 0, 58, 405) : crop(350, 0, 70, 405),
     newLayout ? crop(416, 0, 22, 405) : crop(420, 0, 41, 405),
     crop(461, 0, 139, 139),
     newLayout
-      ? sharp(normalized).extract({ left: 461, top: 139, width: 82, height: 600 }).resize({ height: 440, kernel: "nearest" }).png().toBuffer()
+      ? newHeader()
       : crop(461, 139, 139, 440),
     crop(handoffLeft, handoffTop, handoffWidth, handoffBottom - handoffTop),
     newLayout ? crop(149, 0, 108, 485) : crop(84, 0, 127, 485),

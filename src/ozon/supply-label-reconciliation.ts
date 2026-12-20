@@ -27,7 +27,7 @@ type LabelOperationResponse = {
 const execFile = promisify(execFileCallback);
 const sleep = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const asString = (value: unknown) => value === undefined || value === null ? "" : String(value);
-const CARGO_LABEL_FORMAT_VERSION = 8;
+const CARGO_LABEL_FORMAT_VERSION = 9;
 const MIN_REUSABLE_CARGO_LABEL_FORMAT_VERSION = 6;
 
 async function pdfPageToPng(pdf: Buffer, resolution = 203) {
