@@ -126,7 +126,7 @@ function SupplyEditDialog({ supply, products, onClose, onSaved }: { supply: Json
   </div>;
 }
 
-type SupplyCargoLabel = { id: string; cargoId: string; cargoType: string; ready: boolean; needsRetry: boolean; imageUrl: string | null };
+type SupplyCargoLabel = { id: string; cargoId: string; cargoType: string; ready: boolean; needsRetry: boolean; error: string; imageUrl: string | null };
 
 function readCargoLabels(value: unknown): SupplyCargoLabel[] {
   const items = asRecord(value)?.items;
@@ -140,6 +140,7 @@ function readCargoLabels(value: unknown): SupplyCargoLabel[] {
       cargoType: typeof label.cargoType === "string" ? label.cargoType : "",
       ready: label.ready === true,
       needsRetry: label.needsRetry === true,
+      error: typeof label.error === "string" ? label.error : "",
       imageUrl: typeof label.imageUrl === "string" ? label.imageUrl : null,
     }];
   });
@@ -159,6 +160,7 @@ function SupplyLabelsDialog({ supply, onClose }: { supply: JsonRecord; onClose: 
   const [shareErrors, setShareErrors] = useState<Record<string, string>>({});
   const id = getId(supply);
   const ozonSupplyId = typeof supply.ozonSupplyId === "string" ? supply.ozonSupplyId : "";
+  const lastSync = asRecord(supply.lastSupplySync);
   const title = typeof supply.note === "string" && supply.note.trim() ? supply.note : `Поставка ${ozonSupplyId ? `Ozon № ${ozonSupplyId}` : ""}`;
 
   useEffect(() => {
@@ -214,6 +216,7 @@ function SupplyLabelsDialog({ supply, onClose }: { supply: JsonRecord; onClose: 
       <div className="panel-head"><div><h2 id="supply-label-title">{title}</h2><span className="small-note">{typeof supply.marketplaceLabel === "string" ? supply.marketplaceLabel : "Поставка"}</span></div><button type="button" className="icon-button" aria-label="Закрыть" onClick={onClose}><X size={15} /></button></div>
       <div className="panel-body">
         {error && <div className="error-banner" role="alert"><AlertCircle size={15} />{error}</div>}
+        {typeof lastSync?.error === "string" && lastSync.error && <div className="error-banner" role="alert"><AlertCircle size={15} />{lastSync.error}</div>}
         {supply.marketplace === "ozon" && ozonSupplyId
           ? <>
               {loading ? <div className="loading-line" aria-label="Загружаем этикетки" /> : labels.length === 0
@@ -230,7 +233,7 @@ function SupplyLabelsDialog({ supply, onClose }: { supply: JsonRecord; onClose: 
                     {shareErrors[label.id] && <p className="supply-label-share-error" role="alert">{shareErrors[label.id]}</p>}
                     {label.ready && label.imageUrl
                       ? <div className="supply-label-preview"><img className="supply-label-image" src={label.imageUrl} alt={`Этикетка грузоместа ${label.cargoId}`} /></div>
-                      : <p className="supply-label-pending">{label.needsRetry ? "Ozon не подготовил этикетку. Повторим при следующей синхронизации." : "Этикетка появится после следующей синхронизации с Ozon."}</p>}
+                      : <p className="supply-label-pending">{label.needsRetry ? label.error || "Этикетка ожидает повторной загрузки." : "Этикетка появится после следующей синхронизации с Ozon."}</p>}
                   </article>)}</div>}
             </>
           : <p className="supply-label-empty">Этикетки доступны для поставок Ozon с привязанным номером поставки.</p>}
@@ -276,6 +279,7 @@ export function SuppliesWorkspace() {
   async function syncSupply(supplyId: string) {
     setStartingIds((ids) => [...ids, supplyId]);
     setSyncMessage("");
+    setSyncProgress("");
     setSyncError(false);
     try {
       const result = asRecord(await requestJson("/api/supplies/sync", { method: "POST", body: JSON.stringify({ supplyId }) }));
@@ -308,6 +312,10 @@ export function SuppliesWorkspace() {
       }));
       polling = false;
       if (cancelled) return;
+      if (results.some(({ job }) => !job)) {
+        setSyncError(true);
+        setSyncMessage("Статус синхронизации временно недоступен. Проверка повторится.");
+      }
       const current = results.find(({ job }) => job?.status === "running") ?? results.find(({ job }) => job?.status === "queued");
       const summary = asRecord(current?.job?.summary);
       const counts = typeof summary?.progressCurrent === "number" && typeof summary.progressTotal === "number"
@@ -359,9 +367,13 @@ export function SuppliesWorkspace() {
       const label = `Изменить поставку ${String(row.note ?? "")}`.trim();
       const id = getId(row);
       const syncing = Boolean(id && (startingIds.includes(id) || syncJobs.some((job) => job.supplyId === id)));
+      const lastSync = asRecord(row.lastSupplySync);
+      const syncFailed = lastSync?.status === "failed" || (typeof lastSync?.error === "string" && Boolean(lastSync.error));
       return <>
         {row.marketplace === "ozon" && id && <button type="button" className="icon-button" aria-label="Синхронизировать поставку с Ozon" title="Синхронизировать поставку с Ozon"
           disabled={syncing} onClick={() => void syncSupply(id)}><RefreshCw size={14} className={syncing ? "spin" : undefined} /></button>}
+        {row.marketplace === "ozon" && syncFailed && !syncing && <button type="button" className="button secondary small"
+          title={String(lastSync?.error ?? "Ошибка синхронизации")} onClick={() => setLabelsSupply(row)}>Сбой синхронизации</button>}
         <button type="button" className="icon-button supply-row-edit" aria-label={label} title={label} onClick={() => setEditingSupply(row)}><Pencil size={14} /></button>
       </>;
     }} config={{

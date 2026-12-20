@@ -940,6 +940,9 @@ export async function syncOzonData(userId: string, jobId: string) {
   };
   await db.update(syncJobs).set({ summary: { ...summary }, heartbeatAt: new Date() }).where(and(eq(syncJobs.userId, userId), eq(syncJobs.id, jobId)));
   const progress: ProgressReporter = async (label, counts) => {
+    summary.progress = label;
+    summary.progressCurrent = counts?.current ?? null;
+    summary.progressTotal = counts?.total ?? null;
     await db.update(syncJobs).set({
       summary: {
         ...summary,
@@ -1006,6 +1009,7 @@ export async function syncOzonData(userId: string, jobId: string) {
     await progress("Проверка свежих расходов поставки");
     summary.accruals = await importDailyAccruals(userId, credentials, accrualFrom, now, progress, linked.ozonSupplyId);
     summary.supplyCosts = await reconcileOzonSupplyCosts(userId, supplyId);
+    summary.progress = "Завершено";
     return summary;
   }
 
