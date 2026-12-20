@@ -396,7 +396,11 @@ export function SuppliesWorkspace() {
       { key: "suppliedAt", label: "Дата", kind: "date" }, { key: "marketplaceLabel", label: "Площадка" },
       { key: "ozonSupplyId", label: "№ поставки Ozon", kind: "identifier", render: (row) => {
         const number = row.marketplace === "ozon" && typeof row.ozonSupplyId === "string" ? row.ozonSupplyId : "";
-        return number ? <a className="ozon-order-link" href="https://seller.ozon.ru/app/supply/orders" target="_blank" rel="noopener noreferrer" title="Заявки на поставку в Ozon Seller">{number}</a> : "—";
+        const orderId = typeof row.ozonOrderId === "string" && /^\d{1,20}$/.test(row.ozonOrderId) ? row.ozonOrderId : "";
+        if (!number) return "—";
+        return orderId
+          ? <a className="ozon-order-link" href={`https://seller.ozon.ru/app/supply/orders/${orderId}`} target="_blank" rel="noopener noreferrer" title="Открыть заявку в Ozon Seller">{number}</a>
+          : <span title="Ссылка появится после синхронизации поставки">{number}</span>;
       } },
       { key: "articles", label: "Артикулы", primary: true },
       { key: "shippingCost", label: "Доставка", kind: "money" },

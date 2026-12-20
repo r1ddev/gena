@@ -134,6 +134,7 @@ export async function PATCH(request: Request) {
         marketplace: body.marketplace ?? previous.marketplace,
         shippingCost: marketplace === "ozon" && ozonSupplyId === previous.ozonSupplyId ? previous.shippingCost : "0",
         ozonSupplyId,
+        ozonOrderId: ozonSupplyId === previous.ozonSupplyId ? previous.ozonOrderId : null,
         note: body.note,
       }).where(and(eq(supplies.id, supplyId), eq(supplies.userId, userId))).returning();
       await tx.delete(supplyLines).where(and(eq(supplyLines.supplyId, supplyId), eq(supplyLines.userId, userId)));

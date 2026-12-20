@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { productLinks, products, supplies, supplyLines } from "@/db/schema";
 import { ozonPost } from "./client";
@@ -48,6 +48,48 @@ const MAX_SUPPLY_ORDER_PAGES = 100;
 const MAX_BUNDLE_PAGES = 100;
 
 type SupplyReference = { value: string; exact: boolean };
+
+export function buildOzonSupplyOrderLinks(orders: readonly OzonSupplyOrder[]) {
+  const links = new Map<string, string>();
+  const ambiguous = new Set<string>();
+  for (const order of orders) {
+    const orderId = String(order.order_id ?? "");
+    if (!/^\d{1,20}$/.test(orderId)) continue;
+    for (const supply of order.supplies ?? []) {
+      const supplyId = String(supply.supply_id ?? "");
+      if (!/^\d{12,16}$/.test(supplyId) || ambiguous.has(supplyId)) continue;
+      const previous = links.get(supplyId);
+      if (previous && previous !== orderId) {
+        links.delete(supplyId);
+        ambiguous.add(supplyId);
+      } else {
+        links.set(supplyId, orderId);
+      }
+    }
+  }
+  return links;
+}
+
+export async function reconcileOzonSupplyOrderLinks(
+  userId: string, credentials: OzonCredentials, progress: ProgressReporter = () => undefined, onlySupplyId?: string,
+) {
+  const pending = await db.select({ id: supplies.id, ozonSupplyId: supplies.ozonSupplyId }).from(supplies)
+    .where(and(eq(supplies.userId, userId), eq(supplies.marketplace, "ozon"), isNotNull(supplies.ozonSupplyId),
+      isNull(supplies.ozonOrderId), onlySupplyId ? eq(supplies.id, onlySupplyId) : undefined));
+  if (!pending.length) return { linked: 0, pending: 0 };
+  const links = buildOzonSupplyOrderLinks(await loadSupplyOrderDetails(credentials, progress));
+  let linked = 0;
+  for (const supply of pending) {
+    const orderId = supply.ozonSupplyId ? links.get(supply.ozonSupplyId) : undefined;
+    if (!orderId) continue;
+    const updated = await db.update(supplies).set({ ozonOrderId: orderId }).where(and(
+      eq(supplies.userId, userId), eq(supplies.id, supply.id),
+      eq(supplies.ozonSupplyId, supply.ozonSupplyId!), isNull(supplies.ozonOrderId),
+    )).returning({ id: supplies.id });
+    linked += updated.length;
+  }
+  return { linked, pending: pending.length - linked };
+}
 
 function supplyReference(note: string): SupplyReference | null {
   const explicitOzonId = note.match(/(?:номер\s+поставки\s+Ozon|Ozon\s+ID)\s*[:№#]?\s*(\d{12,16})/i)?.[1];

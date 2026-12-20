@@ -184,6 +184,7 @@ export const supplies = pgTable("supplies", {
   shippingCost: money("shipping_cost"),
   marketplace: text("marketplace").notNull().default("unknown"),
   ozonSupplyId: text("ozon_supply_id"),
+  ozonOrderId: text("ozon_order_id"),
   note: text("note").notNull().default(""),
   sourceKey: text("source_key"),
   createdAt: createdAt(),

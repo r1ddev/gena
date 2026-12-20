@@ -26,7 +26,7 @@ import { chooseReturnPostingNumber } from "@/ozon/returns";
 import { resolveOzonReturnTimeline } from "@/ozon/return-status";
 import { parseOzonCompensationXlsx } from "@/ozon/compensation";
 import { resolveOzonSyncRange, splitUtcDateRange } from "@/ozon/sync-range";
-import { reconcileOzonSupplyIds } from "@/ozon/supply-order-reconciliation";
+import { reconcileOzonSupplyIds, reconcileOzonSupplyOrderLinks } from "@/ozon/supply-order-reconciliation";
 import { reconcileOzonSupplyLabels } from "@/ozon/supply-label-reconciliation";
 import { chooseExternalProductRecord, dispositionAfterProductLink, exactProductLinkForOffer, externalProductKey, resolveExternalProductLink } from "@/ozon/external-product";
 import { reconcileOzonSupplyCosts } from "@/ozon/supply-cost-reconciliation";
@@ -1000,6 +1000,8 @@ export async function syncOzonData(userId: string, jobId: string) {
     const [linked] = await db.select({ ozonSupplyId: supplies.ozonSupplyId }).from(supplies)
       .where(and(eq(supplies.userId, userId), eq(supplies.id, supplyId))).limit(1);
     if (!linked?.ozonSupplyId) throw new Error("Поставка не сопоставлена. Укажи номер поставки Ozon при редактировании или добавь «Номер поста» в комментарий.");
+    await progress("Получение ссылки на заявку Ozon");
+    summary.ozonSupplyOrderLinks = await reconcileOzonSupplyOrderLinks(userId, credentials, progress, supplyId);
     const labels = await reconcileOzonSupplyLabels(userId, credentials, progress, supplyId);
     summary.ozonSupplyLabels = labels;
     if (!labels.suppliesChecked) throw new Error("Укажи корректный ID поставки Ozon.");
@@ -1021,6 +1023,8 @@ export async function syncOzonData(userId: string, jobId: string) {
     summary.ozonSharedExpenseHistoryFrom = accrualFrom.toISOString();
     const supplyIdRun = await run("supplyIds", () => reconcileOzonSupplyIds(userId, credentials, progress), { from: accrualFrom, to });
     if (supplyIdRun.ok) summary.ozonSupplyIdReconciliation = supplyIdRun.result;
+    const supplyLinksRun = await run("supplyLinks", () => reconcileOzonSupplyOrderLinks(userId, credentials, progress), { from: accrualFrom, to });
+    if (supplyLinksRun.ok) summary.ozonSupplyOrderLinks = supplyLinksRun.result;
     const supplyLabelsRun = await run("supplyLabels", () => reconcileOzonSupplyLabels(userId, credentials, progress), { from: accrualFrom, to });
     if (supplyLabelsRun.ok) summary.ozonSupplyLabels = supplyLabelsRun.result;
     const accrualRun = await run("accruals", () => importDailyAccruals(userId, credentials, accrualFrom, to, progress), { from: accrualFrom, to });
