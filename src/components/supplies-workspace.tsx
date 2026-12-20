@@ -393,7 +393,12 @@ export function SuppliesWorkspace() {
     description: "Создавайте поставки вручную после оформления заявки в Ozon. Сервис не ждёт приёмки: складской остаток перемещается сразу.",
     collectionUrl: "/api/supplies", createUrl: "/api/supplies", hideCreate: true,
     fields: [], columns: [
-      { key: "suppliedAt", label: "Дата", kind: "date" }, { key: "marketplaceLabel", label: "Площадка" }, { key: "articles", label: "Артикулы", primary: true },
+      { key: "suppliedAt", label: "Дата", kind: "date" }, { key: "marketplaceLabel", label: "Площадка" },
+      { key: "ozonSupplyId", label: "№ поставки Ozon", kind: "identifier", render: (row) => {
+        const number = row.marketplace === "ozon" && typeof row.ozonSupplyId === "string" ? row.ozonSupplyId : "";
+        return number ? <a className="ozon-order-link" href="https://seller.ozon.ru/app/supply/orders" target="_blank" rel="noopener noreferrer" title="Заявки на поставку в Ozon Seller">{number}</a> : "—";
+      } },
+      { key: "articles", label: "Артикулы", primary: true },
       { key: "shippingCost", label: "Доставка", kind: "money" },
       { key: "quantity", label: "Единиц", kind: "quantity" }, { key: "note", label: "Комментарий" },
       { key: "cargoLabels", label: "Грузоместа", value: (row) => row.cargoLabelCount, render: (row) => {
