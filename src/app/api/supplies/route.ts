@@ -10,6 +10,7 @@ import { isoDate, positiveInteger } from "../_lib/validation";
 const supplySchema = z.object({
   suppliedAt: isoDate,
   marketplace: z.enum(["ozon", "wb", "avito", "other", "unknown"]).optional(),
+  ozonSupplyId: z.string().regex(/^\d{12,16}$/, "Укажи ID поставки Ozon из 12–16 цифр.").nullable().optional(),
   note: z.string().trim().max(2000).optional().default(""),
   lines: z.array(z.object({
     productId: z.string().uuid(),
@@ -79,6 +80,7 @@ export async function POST(request: Request) {
         suppliedAt: body.suppliedAt,
         shippingCost: "0",
         marketplace: body.marketplace ?? "ozon",
+        ozonSupplyId: (body.marketplace ?? "ozon") === "ozon" ? body.ozonSupplyId ?? null : null,
         note: body.note,
       }).returning();
       await tx.insert(supplyLines).values(body.lines.map((line) => ({
@@ -114,11 +116,18 @@ export async function PATCH(request: Request) {
         purchaseUnitCostSnapshot: line.purchaseUnitCostSnapshot,
         landedUnitCostSnapshot: line.landedUnitCostSnapshot,
       }]));
+      const marketplace = body.marketplace ?? previous.marketplace;
+      const ozonSupplyId = marketplace === "ozon"
+        ? (body.ozonSupplyId === undefined ? previous.ozonSupplyId : body.ozonSupplyId)
+        : null;
+      if (ozonSupplyId !== previous.ozonSupplyId) {
+        await tx.delete(supplyCargoLabels).where(and(eq(supplyCargoLabels.userId, userId), eq(supplyCargoLabels.supplyId, supplyId)));
+      }
       const [updated] = await tx.update(supplies).set({
         suppliedAt: body.suppliedAt,
         marketplace: body.marketplace ?? previous.marketplace,
-        shippingCost: (body.marketplace ?? previous.marketplace) === "ozon" ? previous.shippingCost : "0",
-        ozonSupplyId: (body.marketplace ?? previous.marketplace) === "ozon" ? previous.ozonSupplyId : null,
+        shippingCost: marketplace === "ozon" && ozonSupplyId === previous.ozonSupplyId ? previous.shippingCost : "0",
+        ozonSupplyId,
         note: body.note,
       }).where(and(eq(supplies.id, supplyId), eq(supplies.userId, userId))).returning();
       await tx.delete(supplyLines).where(and(eq(supplyLines.supplyId, supplyId), eq(supplyLines.userId, userId)));

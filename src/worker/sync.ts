@@ -15,6 +15,7 @@ import {
   products,
   returns,
   syncJobs,
+  supplies,
 } from "@/db/schema";
 import { decryptSecret } from "@/security/secrets";
 import { ozonPost } from "@/ozon/client";
@@ -29,6 +30,7 @@ import { reconcileOzonSupplyIds } from "@/ozon/supply-order-reconciliation";
 import { reconcileOzonSupplyLabels } from "@/ozon/supply-label-reconciliation";
 import { chooseExternalProductRecord, dispositionAfterProductLink, exactProductLinkForOffer, externalProductKey, resolveExternalProductLink } from "@/ozon/external-product";
 import { reconcileOzonSupplyCosts } from "@/ozon/supply-cost-reconciliation";
+import { selectSupplyAccruals, supplyAccrualStart } from "@/ozon/supply-sync";
 
 type JsonRecord = Record<string, unknown>;
 type ProgressCounts = { current: number; total: number };
@@ -399,6 +401,7 @@ async function resolveFinanceSupplySkus(
   credentials: OzonCredentials,
   currentUnitNumbers: string[],
   progress: ProgressReporter,
+  targeted = false,
 ) {
   const unitNumberExpression = sql<string>`${financeAccruals.raw}->>'unit_number'`;
   const isSupplyUnitNumber = sql`${unitNumberExpression} ~ '^[0-9]{12,16}$'`;
@@ -416,7 +419,7 @@ async function resolveFinanceSupplySkus(
   }
   const missingUnitNumbers = [...new Set([
     ...currentUnitNumbers.filter(isOzonSupplyUnitNumber),
-    ...unresolvedRows.flatMap((row) => row.unitNumber ? [row.unitNumber] : []),
+    ...(targeted ? [] : unresolvedRows.flatMap((row) => row.unitNumber ? [row.unitNumber] : [])),
   ])].filter((unitNumber) => !cached.has(unitNumber));
   if (!missingUnitNumbers.length) return cached;
 
@@ -441,7 +444,7 @@ async function resolveFinanceSupplySkus(
   return cached;
 }
 
-async function importDailyAccruals(userId: string, credentials: OzonCredentials, from: Date, to: Date, progress: ProgressReporter) {
+async function importDailyAccruals(userId: string, credentials: OzonCredentials, from: Date, to: Date, progress: ProgressReporter, onlySupplyId?: string) {
   const start = new Date(from);
   const startDay = Date.UTC(start.getUTCFullYear(), start.getUTCMonth(), start.getUTCDate());
   const endDay = Date.UTC(to.getUTCFullYear(), to.getUTCMonth(), to.getUTCDate());
@@ -470,8 +473,11 @@ async function importDailyAccruals(userId: string, credentials: OzonCredentials,
       await sleep(100);
     }
     if (!paginationComplete) throw new Error(`Не удалось полностью загрузить начисления Ozon за ${dayText}; прежние данные сохранены.`);
-    loadedDays.push({ dayText, accruals: dailyAccruals });
-    fetched += dailyAccruals.length;
+    const selectedAccruals = onlySupplyId
+      ? selectSupplyAccruals(dailyAccruals, onlySupplyId)
+      : dailyAccruals;
+    loadedDays.push({ dayText, accruals: selectedAccruals });
+    fetched += selectedAccruals.length;
     loadedDayCount += 1;
     await progress(`Загрузка начислений Ozon · ${dayText}`, { current: loadedDayCount, total: totalDays });
   }
@@ -480,7 +486,7 @@ async function importDailyAccruals(userId: string, credentials: OzonCredentials,
     const unitNumber = asString(accrual.unit_number);
     return asString(accrual.accrued_category).toUpperCase() === "NON_ITEM" && isOzonSupplyUnitNumber(unitNumber) ? [unitNumber] : [];
   }));
-  const supplySkusByUnitNumber = await resolveFinanceSupplySkus(userId, credentials, supplyUnitNumbers, progress);
+  const supplySkusByUnitNumber = await resolveFinanceSupplySkus(userId, credentials, supplyUnitNumbers, progress, Boolean(onlySupplyId));
 
   const fetchedTotal = fetched;
   let processed = 0;
@@ -587,10 +593,13 @@ async function importDailyAccruals(userId: string, credentials: OzonCredentials,
           },
         });
       }
-      if (legacyPostingNumbers.size) {
+      if (!onlySupplyId && legacyPostingNumbers.size) {
         await tx.delete(financeAccruals).where(and(eq(financeAccruals.userId, userId), inArray(financeAccruals.postingNumber, [...legacyPostingNumbers]), eq(financeAccruals.accrualId, "imported")));
       }
-      const oldRows = await tx.select({ externalKey: financeAccruals.externalKey }).from(financeAccruals).where(and(eq(financeAccruals.userId, userId), eq(financeAccruals.accrualDate, dayText)));
+      const oldRows = await tx.select({ externalKey: financeAccruals.externalKey }).from(financeAccruals).where(and(
+        eq(financeAccruals.userId, userId), eq(financeAccruals.accrualDate, dayText),
+        onlySupplyId ? sql`${financeAccruals.accruedCategory} = 'NON_ITEM' AND ${financeAccruals.raw}->>'unit_number' = ${onlySupplyId}` : undefined,
+      ));
       const obsoleteKeys = staleOzonAccrualKeys(dayText, oldRows.map((row) => row.externalKey), seenKeys, paginationComplete);
       if (obsoleteKeys.length) await tx.delete(financeAccruals).where(and(eq(financeAccruals.userId, userId), inArray(financeAccruals.externalKey, obsoleteKeys)));
     });
@@ -910,7 +919,7 @@ async function importWriteoffs(userId: string, credentials: OzonCredentials, fro
 }
 
 export async function syncOzonData(userId: string, jobId: string) {
-  const [job] = await db.select({ kind: syncJobs.kind }).from(syncJobs).where(and(eq(syncJobs.userId, userId), eq(syncJobs.id, jobId))).limit(1);
+  const [job] = await db.select({ kind: syncJobs.kind, summary: syncJobs.summary }).from(syncJobs).where(and(eq(syncJobs.userId, userId), eq(syncJobs.id, jobId))).limit(1);
   const kind = job?.kind ?? "full";
   const settings = await db.select().from(appSettings).where(eq(appSettings.userId, userId)).limit(1);
   const settingsRow = settings[0];
@@ -923,6 +932,7 @@ export async function syncOzonData(userId: string, jobId: string) {
   const errors: string[] = [];
   const summary: JsonRecord = {
     requestedKind: kind,
+    ...(kind === "supply" ? { supplyId: job?.summary.supplyId } : {}),
     accountingStartDate: startDate,
     queriedFrom: from.toISOString(),
     queriedTo: to.toISOString(),
@@ -974,6 +984,30 @@ export async function syncOzonData(userId: string, jobId: string) {
       await db.update(appSettings).set({ marketplaceBuyoutReportStartDate: startDate, updatedAt: new Date() }).where(eq(appSettings.userId, userId));
     }
   };
+
+  if (kind === "supply") {
+    const supplyId = typeof job?.summary.supplyId === "string" ? job.summary.supplyId : "";
+    const [supply] = await db.select().from(supplies).where(and(eq(supplies.userId, userId), eq(supplies.id, supplyId))).limit(1);
+    if (!supply || supply.marketplace !== "ozon") throw new Error("Поставка Ozon не найдена.");
+    summary.supplyId = supplyId;
+    if (!supply.ozonSupplyId) {
+      await progress("Сопоставление поставки Ozon");
+      await reconcileOzonSupplyIds(userId, credentials, progress, supplyId);
+    }
+    const [linked] = await db.select({ ozonSupplyId: supplies.ozonSupplyId }).from(supplies)
+      .where(and(eq(supplies.userId, userId), eq(supplies.id, supplyId))).limit(1);
+    if (!linked?.ozonSupplyId) throw new Error("Поставка не сопоставлена. Укажи номер поставки Ozon при редактировании или добавь «Номер поста» в комментарий.");
+    const labels = await reconcileOzonSupplyLabels(userId, credentials, progress, supplyId);
+    summary.ozonSupplyLabels = labels;
+    if (!labels.suppliesChecked) throw new Error("Укажи корректный ID поставки Ozon.");
+    if (!labels.cargoesFound) summary.warnings = ["Ozon пока не вернул грузоместа этой поставки."];
+    if (labels.labelsFailed) summary.warnings = [...(Array.isArray(summary.warnings) ? summary.warnings : []), `Этикеток ожидают повторной загрузки: ${labels.labelsFailed}.`];
+    const accrualFrom = supplyAccrualStart(supply.suppliedAt, settingsRow.lastSyncAt, now);
+    await progress("Проверка свежих расходов поставки");
+    summary.accruals = await importDailyAccruals(userId, credentials, accrualFrom, now, progress, linked.ozonSupplyId);
+    summary.supplyCosts = await reconcileOzonSupplyCosts(userId, supplyId);
+    return summary;
+  }
 
   const hasOzonSharedExpenseHistory = settingsRow.ozonSharedExpenseHistoryStartDate === startDate;
   const accrualFrom = hasOzonSharedExpenseHistory ? from : new Date(`${startDate}T00:00:00.000Z`);

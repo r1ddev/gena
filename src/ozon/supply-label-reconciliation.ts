@@ -299,10 +299,12 @@ export async function reconcileOzonSupplyLabels(
   userId: string,
   credentials: OzonCredentials,
   progress: ProgressReporter = async () => undefined,
+  onlySupplyId?: string,
 ) {
   const localSupplies = await db.select({ id: supplies.id, ozonSupplyId: supplies.ozonSupplyId })
     .from(supplies)
-    .where(and(eq(supplies.userId, userId), eq(supplies.marketplace, "ozon"), isNotNull(supplies.ozonSupplyId)));
+    .where(and(eq(supplies.userId, userId), eq(supplies.marketplace, "ozon"), isNotNull(supplies.ozonSupplyId),
+      onlySupplyId ? eq(supplies.id, onlySupplyId) : undefined));
   const supplyByOzonId = new Map(localSupplies.flatMap((supply) =>
     supply.ozonSupplyId && /^\d{1,20}$/.test(supply.ozonSupplyId) ? [[supply.ozonSupplyId, supply] as const] : [],
   ));
@@ -314,7 +316,11 @@ export async function reconcileOzonSupplyLabels(
   for (const [index, batch] of batches.entries()) {
     await progress("Получение списка грузомест", { current: index + 1, total: batches.length });
     const response = await ozonPost<CargoesResponse>("/v1/cargoes/get", { supply_ids: batch }, credentials);
-    for (const supply of response.supply ?? response.result?.supply ?? []) {
+    const returnedSupplies = response.supply ?? response.result?.supply ?? [];
+    if (onlySupplyId && !returnedSupplies.some((supply) => asString(supply.supply_id) === batch[0])) {
+      throw new Error("Ozon не нашёл поставку по указанному ID. Проверь номер поставки.");
+    }
+    for (const supply of returnedSupplies) {
       const ozonSupplyId = asString(supply.supply_id);
       const localSupply = supplyByOzonId.get(ozonSupplyId);
       if (!localSupply) continue;

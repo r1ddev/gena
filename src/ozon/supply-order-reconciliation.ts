@@ -145,7 +145,7 @@ async function loadBundleSkus(credentials: OzonCredentials, bundleId: string, pr
   throw new Error(`Состав поставки Ozon ${bundleId} превысил ограничение по числу страниц.`);
 }
 
-export async function reconcileOzonSupplyIds(userId: string, credentials: OzonCredentials, progress: ProgressReporter = () => undefined) {
+export async function reconcileOzonSupplyIds(userId: string, credentials: OzonCredentials, progress: ProgressReporter = () => undefined, onlySupplyId?: string) {
   const [headers, lineRows] = await Promise.all([
     db.select().from(supplies).where(eq(supplies.userId, userId)),
     db.select({ supplyId: supplyLines.supplyId, ozonSku: productLinks.ozonSku, archived: products.archived })
@@ -170,7 +170,7 @@ export async function reconcileOzonSupplyIds(userId: string, credentials: OzonCr
     if (supply.ozonSupplyId || !inferredOzon || !reference || !localSkus?.size) return [];
     return [{ ...supply, reference, localSkus }];
   });
-  if (!targets.length) return { listedOrders: 0, matchedSupplies: 0, ambiguousSupplies: 0, unmatchedSupplies: 0 };
+  if (!targets.length || (onlySupplyId && !targets.some((target) => target.id === onlySupplyId))) return { listedOrders: 0, matchedSupplies: 0, ambiguousSupplies: 0, unmatchedSupplies: 0 };
 
   const orders = await loadSupplyOrderDetails(credentials, progress);
   const candidates = orders.flatMap((order) => (order.supplies ?? []).flatMap((supply) => {
@@ -208,6 +208,7 @@ export async function reconcileOzonSupplyIds(userId: string, credentials: OzonCr
   let ambiguousSupplies = 0;
   await db.transaction(async (tx) => {
     for (const target of targets) {
+      if (onlySupplyId && target.id !== onlySupplyId) continue;
       const candidateIds = [...(candidateIdsByLocalSupply.get(target.id) ?? [])];
       if (candidateIds.length !== 1) {
         if (candidateIds.length > 1) ambiguousSupplies += 1;
