@@ -83,24 +83,32 @@ async function failInterruptedSyncJobs() {
 }
 
 async function run() {
-  process.stdout.write(`Worker started (${timezone}); checks the sync schedule every 30 seconds.\n`);
+  process.stdout.write(`Worker started (${timezone}); checks queued jobs every 2 seconds and the schedule every 30 seconds.\n`);
   await failInterruptedSyncJobs();
+  let nextScheduleCheck = 0;
   while (!stopping) {
-    const { day, hour } = zonedParts();
-    if (hour >= 3) {
+    if (Date.now() >= nextScheduleCheck) {
+      nextScheduleCheck = Date.now() + 30_000;
+      const { day, hour } = zonedParts();
+      if (hour >= 3) {
+        try {
+          await makeDailyBackup(day);
+        } catch (error) {
+          process.stderr.write(`Daily backup failed: ${error instanceof Error ? error.message : String(error)}\n`);
+        }
+      }
       try {
-        await makeDailyBackup(day);
+        await enqueueScheduledSync();
       } catch (error) {
-        process.stderr.write(`Daily backup failed: ${error instanceof Error ? error.message : String(error)}\n`);
+        process.stderr.write(`Sync scheduling error: ${error instanceof Error ? error.message : String(error)}\n`);
       }
     }
     try {
-      await enqueueScheduledSync();
       await processJob();
     } catch (error) {
       process.stderr.write(`Sync worker loop error: ${error instanceof Error ? error.message : String(error)}\n`);
     }
-    await delay(30_000);
+    await delay(2_000);
   }
   await pool.end();
 }

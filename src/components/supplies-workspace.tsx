@@ -217,7 +217,7 @@ function SupplyLabelsDialog({ supply, onClose }: { supply: JsonRecord; onClose: 
       <div className="panel-body">
         {error && <div className="error-banner" role="alert"><AlertCircle size={15} />{error}</div>}
         {typeof lastSync?.error === "string" && lastSync.error && <div className="error-banner" role="alert"><AlertCircle size={15} />{lastSync.error}</div>}
-        {supply.marketplace === "ozon" && ozonSupplyId
+        {supply.marketplace === "ozon" && id
           ? <>
               {loading ? <div className="loading-line" aria-label="Загружаем этикетки" /> : labels.length === 0
                 ? <p className="supply-label-empty">Для этой поставки грузоместа пока не найдены.</p>
@@ -253,15 +253,17 @@ export function SuppliesWorkspace() {
   const [productsLoadAttempt, setProductsLoadAttempt] = useState(0);
   const [editingSupply, setEditingSupply] = useState<JsonRecord | null>(null);
   const [labelsSupply, setLabelsSupply] = useState<JsonRecord | null>(null);
+  const [syncDialogSupply, setSyncDialogSupply] = useState<JsonRecord | null>(null);
   const [syncJobs, setSyncJobs] = useState<{ supplyId: string; jobId: string }[]>([]);
-  const [startingIds, setStartingIds] = useState<string[]>([]);
-  const [syncMessage, setSyncMessage] = useState("");
-  const [syncError, setSyncError] = useState(false);
-  const [syncProgress, setSyncProgress] = useState("");
+  const [syncResults, setSyncResults] = useState<Record<string, { status: string; message: string; progress?: string }>>({});
+
+  function updateSyncResult(supplyId: string, result: { status: string; message: string; progress?: string }) {
+    setSyncResults((current) => ({ ...current, [supplyId]: result }));
+  }
 
   useEffect(() => {
     let cancelled = false;
-    requestJson("/api/supplies/sync").then((value) => {
+    requestJson("/api/supplies/sync", { signal: AbortSignal.timeout(12000) }).then((value) => {
       if (cancelled) return;
       const items = asRecord(value)?.items;
       if (!Array.isArray(items)) return;
@@ -269,30 +271,37 @@ export function SuppliesWorkspace() {
         const job = asRecord(item);
         const summary = asRecord(job?.summary);
         return typeof job?.id === "string" && typeof summary?.supplyId === "string"
-          ? [{ supplyId: summary.supplyId, jobId: job.id }] : [];
+          ? [{ supplyId: summary.supplyId, jobId: job.id, status: String(job.status) }] : [];
       });
       setSyncJobs((current) => [...current, ...active.filter((job) => !current.some((item) => item.jobId === job.jobId))]);
+      setSyncResults((current) => ({ ...Object.fromEntries(active.map((job) =>
+        [job.supplyId, { status: job.status, message: "", progress: "Проверяем состояние задачи" }])), ...current }));
     }).catch(() => undefined);
     return () => { cancelled = true; };
   }, []);
 
   async function syncSupply(supplyId: string) {
-    setStartingIds((ids) => [...ids, supplyId]);
-    setSyncMessage("");
-    setSyncProgress("");
-    setSyncError(false);
+    updateSyncResult(supplyId, { status: "starting", message: "", progress: "Отправляем запрос" });
     try {
-      const result = asRecord(await requestJson("/api/supplies/sync", { method: "POST", body: JSON.stringify({ supplyId }) }));
+      const result = asRecord(await requestJson("/api/supplies/sync", {
+        method: "POST", body: JSON.stringify({ supplyId }), signal: AbortSignal.timeout(15000),
+      }));
       const job = asRecord(result?.item);
-      if (typeof job?.id !== "string") throw new Error("Задача синхронизации не создана.");
+      if (typeof job?.id !== "string") throw new Error("Сервис не подтвердил запуск синхронизации.");
       const jobId = job.id;
       setSyncJobs((jobs) => jobs.some((entry) => entry.jobId === jobId) ? jobs : [...jobs, { supplyId, jobId }]);
+      updateSyncResult(supplyId, { status: String(job.status), message: "", progress: "Задача принята" });
     } catch (reason) {
-      setSyncError(true);
-      setSyncMessage(reason instanceof Error ? reason.message : "Не удалось запустить синхронизацию.");
-    } finally {
-      setStartingIds((ids) => ids.filter((id) => id !== supplyId));
+      updateSyncResult(supplyId, { status: "failed", message: reason instanceof Error ? reason.message : "Ошибка запуска синхронизации." });
     }
+  }
+
+  function openSync(supply: JsonRecord) {
+    const id = getId(supply);
+    if (!id) return;
+    setSyncDialogSupply(supply);
+    const current = syncResults[id];
+    if (!syncJobs.some((job) => job.supplyId === id) && current?.status !== "starting") void syncSupply(id);
   }
 
   useEffect(() => {
@@ -304,7 +313,7 @@ export function SuppliesWorkspace() {
       polling = true;
       const results = await Promise.all(syncJobs.map(async (entry) => {
         try {
-          const result = asRecord(await requestJson(`/api/supplies/sync?jobId=${encodeURIComponent(entry.jobId)}`));
+          const result = asRecord(await requestJson(`/api/supplies/sync?jobId=${encodeURIComponent(entry.jobId)}`, { signal: AbortSignal.timeout(12000) }));
           return { ...entry, job: asRecord(result?.item) };
         } catch {
           return { ...entry, job: null };
@@ -312,26 +321,34 @@ export function SuppliesWorkspace() {
       }));
       polling = false;
       if (cancelled) return;
-      if (results.some(({ job }) => !job)) {
-        setSyncError(true);
-        setSyncMessage("Статус синхронизации временно недоступен. Проверка повторится.");
+      const finishedIds = new Set<string>();
+      for (const { supplyId, jobId, job } of results) {
+        if (!job) {
+          updateSyncResult(supplyId, { status: "checking", message: "Статус временно недоступен. Проверка повторится.", progress: "Проверяем связь" });
+          continue;
+        }
+        const summary = asRecord(job.summary);
+        const labels = asRecord(summary?.ozonSupplyLabels);
+        const counts = typeof summary?.progressCurrent === "number" && typeof summary.progressTotal === "number"
+          ? ` · ${summary.progressCurrent} из ${summary.progressTotal}` : "";
+        const status = String(job.status);
+        if (status === "completed" || status === "failed") {
+          finishedIds.add(jobId);
+          const error = typeof job.error === "string" ? job.error : "";
+          const found = typeof labels?.cargoesFound === "number" ? labels.cargoesFound : 0;
+          const ready = (typeof labels?.labelsSaved === "number" ? labels.labelsSaved : 0)
+            + (typeof labels?.labelsReused === "number" ? labels.labelsReused : 0);
+          updateSyncResult(supplyId, {
+            status: error ? "warning" : status,
+            message: error || (status === "failed" ? "Синхронизация завершилась с ошибкой." : `Грузоместа: ${found}. Этикетки готовы: ${ready} из ${found}.`),
+          });
+        } else {
+          updateSyncResult(supplyId, { status, message: "", progress: (typeof summary?.progress === "string" ? summary.progress : "Ожидает запуска") + counts });
+        }
       }
-      const current = results.find(({ job }) => job?.status === "running") ?? results.find(({ job }) => job?.status === "queued");
-      const summary = asRecord(current?.job?.summary);
-      const counts = typeof summary?.progressCurrent === "number" && typeof summary.progressTotal === "number"
-        ? ` · ${summary.progressCurrent} из ${summary.progressTotal}` : "";
-      setSyncProgress(typeof summary?.progress === "string" ? summary.progress + counts : "");
-      const finished = results.filter(({ job }) => job?.status === "completed" || job?.status === "failed");
-      if (finished.length) {
-        const failed = finished.find(({ job }) => job?.status === "failed");
-        const warning = finished.find(({ job }) => typeof job?.error === "string" && job.error);
-        setSyncError(Boolean(failed || warning));
-        setSyncMessage(failed || warning
-          ? String((failed ?? warning)?.job?.error ?? "Синхронизация завершилась с ошибкой.")
-          : "Поставка синхронизирована с Ozon.");
+      if (finishedIds.size) {
         setRefreshKey((value) => value + 1);
         window.dispatchEvent(new Event(OZON_SYNC_COMPLETED_EVENT));
-        const finishedIds = new Set(finished.map(({ jobId }) => jobId));
         setSyncJobs((jobs) => jobs.filter(({ jobId }) => !finishedIds.has(jobId)));
       }
     }
@@ -339,7 +356,6 @@ export function SuppliesWorkspace() {
     const timer = window.setInterval(() => void poll(), 3000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [syncJobs]);
-
 
   useEffect(() => {
     let active = true;
@@ -359,19 +375,15 @@ export function SuppliesWorkspace() {
   }, [productsLoadAttempt]);
 
   return <>
-    <ResourcePage refreshKey={refreshKey} beforeTable={<>
-      {syncJobs.length > 0 && <div className="success-banner" role="status">Синхронизация поставок с Ozon · {syncProgress || "Ожидает запуска"}</div>}
-      {syncMessage && <div className={syncError ? "error-banner" : "success-banner"} role={syncError ? "alert" : "status"}>{syncMessage}</div>}
-      <SupplyEntryForm products={products} productsLoading={productsLoading} productsLoadError={productsLoadError} onRetryProducts={() => setProductsLoadAttempt((attempt) => attempt + 1)} onSaved={() => setRefreshKey((value) => value + 1)} />
-    </>} rowActions={(row) => {
+    <ResourcePage refreshKey={refreshKey} beforeTable={<SupplyEntryForm products={products} productsLoading={productsLoading} productsLoadError={productsLoadError} onRetryProducts={() => setProductsLoadAttempt((attempt) => attempt + 1)} onSaved={() => setRefreshKey((value) => value + 1)} />} rowActions={(row) => {
       const label = `Изменить поставку ${String(row.note ?? "")}`.trim();
       const id = getId(row);
-      const syncing = Boolean(id && (startingIds.includes(id) || syncJobs.some((job) => job.supplyId === id)));
+      const syncing = Boolean(id && (syncJobs.some((job) => job.supplyId === id) || ["starting", "queued", "running", "checking"].includes(syncResults[id]?.status ?? "")));
       const lastSync = asRecord(row.lastSupplySync);
       const syncFailed = lastSync?.status === "failed" || (typeof lastSync?.error === "string" && Boolean(lastSync.error));
       return <>
         {row.marketplace === "ozon" && id && <button type="button" className="icon-button" aria-label="Синхронизировать поставку с Ozon" title="Синхронизировать поставку с Ozon"
-          disabled={syncing} onClick={() => void syncSupply(id)}><RefreshCw size={14} className={syncing ? "spin" : undefined} /></button>}
+          onClick={() => openSync(row)}><RefreshCw size={14} className={syncing ? "spin" : undefined} /></button>}
         {row.marketplace === "ozon" && syncFailed && !syncing && <button type="button" className="button secondary small"
           title={String(lastSync?.error ?? "Ошибка синхронизации")} onClick={() => setLabelsSupply(row)}>Сбой синхронизации</button>}
         <button type="button" className="icon-button supply-row-edit" aria-label={label} title={label} onClick={() => setEditingSupply(row)}><Pencil size={14} /></button>
@@ -394,6 +406,31 @@ export function SuppliesWorkspace() {
     deleteUrl: (row: JsonRecord) => typeof row.id === "string" ? `/api/supplies?id=${encodeURIComponent(row.id)}` : null,
     emptyTitle: "Поставок пока нет", emptyDescription: "Создайте поставку после оформления заявки в Ozon. Она сразу переместит товар между вашими складами.",
   }} />
+    {syncDialogSupply && (() => {
+      const id = getId(syncDialogSupply);
+      const result = id ? syncResults[id] : undefined;
+      const active = !result || ["starting", "queued", "running", "checking"].includes(result.status);
+      return <div className="product-edit-backdrop">
+        <section className="panel product-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="supply-sync-title">
+          <div className="panel-head"><h2 id="supply-sync-title">Синхронизация поставки</h2>
+            <button type="button" className="icon-button" aria-label="Закрыть" onClick={() => setSyncDialogSupply(null)}><X size={15} /></button></div>
+          <div className="panel-body">
+            <p className="small-note">Ozon № {String(syncDialogSupply.ozonSupplyId ?? syncDialogSupply.note ?? "")}</p>
+            {active ? <div className="success-banner" role="status"><RefreshCw size={15} className="spin" />{result?.progress ?? "Проверяем состояние задачи"}</div>
+              : <div className={result?.status === "completed" ? "success-banner" : "error-banner"} role="status">{result?.message}</div>}
+            {active && result?.message && <p className="small-note" role="status">{result.message}</p>}
+            <div className="form-actions">
+              {!active && id && <button type="button" className="button secondary" onClick={() => {
+                setSyncDialogSupply(null);
+                setLabelsSupply({ ...syncDialogSupply, lastSupplySync: { status: result?.status, error: result?.status === "completed" ? null : result?.message } });
+              }}><Barcode size={14} />Грузоместа</button>}
+              {!active && result?.status !== "completed" && id && <button type="button" className="button" onClick={() => void syncSupply(id)}>Повторить</button>}
+              <button type="button" className="button secondary" onClick={() => setSyncDialogSupply(null)}>Закрыть</button>
+            </div>
+          </div>
+        </section>
+      </div>;
+    })()}
     {editingSupply && <SupplyEditDialog key={getId(editingSupply)} supply={editingSupply} products={products} onClose={() => setEditingSupply(null)} onSaved={() => { setEditingSupply(null); setRefreshKey((value) => value + 1); }} />}
     {labelsSupply && getId(labelsSupply) && <SupplyLabelsDialog key={getId(labelsSupply)} supply={labelsSupply} onClose={() => setLabelsSupply(null)} />}
   </>;
