@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AlertCircle, Barcode, CheckCircle2, Download, Pencil, Plus, Share2, Trash2, Truck, X } from "lucide-react";
+import { AlertCircle, Barcode, CheckCircle2, Download, Pencil, Plus, RefreshCw, Share2, Trash2, Truck, X } from "lucide-react";
 import { asRecord, getId, localToday, requestJson, type JsonRecord } from "./api";
 import { ResourcePage } from "./resource-page";
 import { ProductSelect, productFallbackOption, productSelectOptions, type ProductSelectOption } from "./product-select";
@@ -22,6 +22,7 @@ function SupplyEntryForm({ products, productsLoading, productsLoadError, onRetry
   const [lines, setLines] = useState([{ productId: "", quantity: "" }]);
   const [suppliedAt, setSuppliedAt] = useState(localToday());
   const [note, setNote] = useState("");
+  const [ozonSupplyId, setOzonSupplyId] = useState("");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,8 +30,8 @@ function SupplyEntryForm({ products, productsLoading, productsLoadError, onRetry
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault(); setBusy(true); setError(""); setSuccess("");
     try {
-      await requestJson("/api/supplies", { method: "POST", body: JSON.stringify({ suppliedAt, note, lines: lines.map((line) => ({ productId: line.productId, quantity: Number(line.quantity) })) }) });
-      setLines([{ productId: "", quantity: "" }]); setNote(""); setSuccess("Поставка создана: товар перемещён на склад Ozon."); onSaved();
+      await requestJson("/api/supplies", { method: "POST", body: JSON.stringify({ suppliedAt, note, ozonSupplyId: ozonSupplyId.trim() || null, lines: lines.map((line) => ({ productId: line.productId, quantity: Number(line.quantity) })) }) });
+      setLines([{ productId: "", quantity: "" }]); setNote(""); setOzonSupplyId(""); setSuccess("Поставка создана: товар перемещён на склад Ozon."); onSaved();
     } catch (reason) { setError(reason instanceof Error ? reason.message : "Не удалось создать поставку"); }
     finally { setBusy(false); }
   }
@@ -42,6 +43,7 @@ function SupplyEntryForm({ products, productsLoading, productsLoadError, onRetry
       {success && <div className="success-banner" role="status"><CheckCircle2 size={15} />{success}</div>}
       <div className="form-grid">
         <div className="field"><label htmlFor="supply-date">Дата поставки *</label><input id="supply-date" type="date" required value={suppliedAt} onChange={(event) => setSuppliedAt(event.target.value)} /></div>
+        <div className="field"><label htmlFor="supply-ozon-id">ID поставки Ozon</label><input id="supply-ozon-id" inputMode="numeric" pattern="[0-9]{12,16}" value={ozonSupplyId} onChange={(event) => setOzonSupplyId(event.target.value)} placeholder="12–16 цифр" /></div>
         <div className="field wide"><label htmlFor="supply-note">Комментарий</label><input id="supply-note" value={note} onChange={(event) => setNote(event.target.value)} placeholder="Номер заявки или заметка" /></div>
       </div>
       <div className="form-help" style={{ marginBottom: 8, color: "#5f6d64", fontWeight: 700 }}>Состав поставки</div>
@@ -66,6 +68,7 @@ function SupplyEditDialog({ supply, products, onClose, onSaved }: { supply: Json
   const [lines, setLines] = useState<SupplyEditLine[]>(initialLines.length ? initialLines : [{ productId: "", quantity: "", sku: "", title: "" }]);
   const [suppliedAt, setSuppliedAt] = useState(typeof supply.suppliedAt === "string" ? supply.suppliedAt.slice(0, 10) : localToday());
   const [marketplace, setMarketplace] = useState(String(supply.marketplace ?? "unknown"));
+  const [ozonSupplyId, setOzonSupplyId] = useState(String(supply.ozonSupplyId ?? ""));
   const [note, setNote] = useState(String(supply.note ?? ""));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -80,6 +83,7 @@ function SupplyEditDialog({ supply, products, onClose, onSaved }: { supply: Json
         body: JSON.stringify({
           suppliedAt,
           marketplace,
+          ozonSupplyId: marketplace === "ozon" ? ozonSupplyId.trim() || null : null,
           note,
           lines: lines.map((line) => ({ productId: line.productId, quantity: Number(line.quantity) })),
         }),
@@ -97,6 +101,7 @@ function SupplyEditDialog({ supply, products, onClose, onSaved }: { supply: Json
         <div className="form-grid">
           <div className="field"><label htmlFor="edit-supply-date">Дата поставки *</label><input id="edit-supply-date" type="date" required value={suppliedAt} onChange={(event) => setSuppliedAt(event.target.value)} /></div>
           <div className="field"><label htmlFor="edit-supply-marketplace">Площадка *</label><select id="edit-supply-marketplace" value={marketplace} required onChange={(event) => setMarketplace(event.target.value)}>{supplyMarketplaceOptions.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></div>
+          {marketplace === "ozon" && <div className="field"><label htmlFor="edit-supply-ozon-id">ID поставки Ozon</label><input id="edit-supply-ozon-id" inputMode="numeric" pattern="[0-9]{12,16}" value={ozonSupplyId} onChange={(event) => setOzonSupplyId(event.target.value)} placeholder="12–16 цифр" /></div>}
           <div className="field wide"><label htmlFor="edit-supply-note">Комментарий</label><input id="edit-supply-note" value={note} onChange={(event) => setNote(event.target.value)} /></div>
         </div>
         <div className="form-help" style={{ marginBottom: 8, color: "#5f6d64", fontWeight: 700 }}>Состав поставки</div>
@@ -121,7 +126,7 @@ function SupplyEditDialog({ supply, products, onClose, onSaved }: { supply: Json
   </div>;
 }
 
-type SupplyCargoLabel = { id: string; cargoId: string; cargoType: string; ready: boolean; needsRetry: boolean; imageUrl: string | null };
+type SupplyCargoLabel = { id: string; cargoId: string; cargoType: string; ready: boolean; needsRetry: boolean; error: string; imageUrl: string | null };
 
 function readCargoLabels(value: unknown): SupplyCargoLabel[] {
   const items = asRecord(value)?.items;
@@ -135,6 +140,7 @@ function readCargoLabels(value: unknown): SupplyCargoLabel[] {
       cargoType: typeof label.cargoType === "string" ? label.cargoType : "",
       ready: label.ready === true,
       needsRetry: label.needsRetry === true,
+      error: typeof label.error === "string" ? label.error : "",
       imageUrl: typeof label.imageUrl === "string" ? label.imageUrl : null,
     }];
   });
@@ -154,6 +160,7 @@ function SupplyLabelsDialog({ supply, onClose }: { supply: JsonRecord; onClose: 
   const [shareErrors, setShareErrors] = useState<Record<string, string>>({});
   const id = getId(supply);
   const ozonSupplyId = typeof supply.ozonSupplyId === "string" ? supply.ozonSupplyId : "";
+  const lastSync = asRecord(supply.lastSupplySync);
   const title = typeof supply.note === "string" && supply.note.trim() ? supply.note : `Поставка ${ozonSupplyId ? `Ozon № ${ozonSupplyId}` : ""}`;
 
   useEffect(() => {
@@ -209,7 +216,8 @@ function SupplyLabelsDialog({ supply, onClose }: { supply: JsonRecord; onClose: 
       <div className="panel-head"><div><h2 id="supply-label-title">{title}</h2><span className="small-note">{typeof supply.marketplaceLabel === "string" ? supply.marketplaceLabel : "Поставка"}</span></div><button type="button" className="icon-button" aria-label="Закрыть" onClick={onClose}><X size={15} /></button></div>
       <div className="panel-body">
         {error && <div className="error-banner" role="alert"><AlertCircle size={15} />{error}</div>}
-        {supply.marketplace === "ozon" && ozonSupplyId
+        {typeof lastSync?.error === "string" && lastSync.error && <div className="error-banner" role="alert"><AlertCircle size={15} />{lastSync.error}</div>}
+        {supply.marketplace === "ozon" && id
           ? <>
               {loading ? <div className="loading-line" aria-label="Загружаем этикетки" /> : labels.length === 0
                 ? <p className="supply-label-empty">Для этой поставки грузоместа пока не найдены.</p>
@@ -225,7 +233,7 @@ function SupplyLabelsDialog({ supply, onClose }: { supply: JsonRecord; onClose: 
                     {shareErrors[label.id] && <p className="supply-label-share-error" role="alert">{shareErrors[label.id]}</p>}
                     {label.ready && label.imageUrl
                       ? <div className="supply-label-preview"><img className="supply-label-image" src={label.imageUrl} alt={`Этикетка грузоместа ${label.cargoId}`} /></div>
-                      : <p className="supply-label-pending">{label.needsRetry ? "Ozon не подготовил этикетку. Повторим при следующей синхронизации." : "Этикетка появится после следующей синхронизации с Ozon."}</p>}
+                      : <p className="supply-label-pending">{label.needsRetry ? label.error || "Этикетка ожидает повторной загрузки." : "Этикетка появится после следующей синхронизации с Ozon."}</p>}
                   </article>)}</div>}
             </>
           : <p className="supply-label-empty">Этикетки доступны для поставок Ozon с привязанным номером поставки.</p>}
@@ -245,6 +253,109 @@ export function SuppliesWorkspace() {
   const [productsLoadAttempt, setProductsLoadAttempt] = useState(0);
   const [editingSupply, setEditingSupply] = useState<JsonRecord | null>(null);
   const [labelsSupply, setLabelsSupply] = useState<JsonRecord | null>(null);
+  const [syncDialogSupply, setSyncDialogSupply] = useState<JsonRecord | null>(null);
+  const [syncJobs, setSyncJobs] = useState<{ supplyId: string; jobId: string }[]>([]);
+  const [syncResults, setSyncResults] = useState<Record<string, { status: string; message: string; progress?: string }>>({});
+
+  function updateSyncResult(supplyId: string, result: { status: string; message: string; progress?: string }) {
+    setSyncResults((current) => ({ ...current, [supplyId]: result }));
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    requestJson("/api/supplies/sync", { signal: AbortSignal.timeout(12000) }).then((value) => {
+      if (cancelled) return;
+      const items = asRecord(value)?.items;
+      if (!Array.isArray(items)) return;
+      const active = items.flatMap((item) => {
+        const job = asRecord(item);
+        const summary = asRecord(job?.summary);
+        return typeof job?.id === "string" && typeof summary?.supplyId === "string"
+          ? [{ supplyId: summary.supplyId, jobId: job.id, status: String(job.status) }] : [];
+      });
+      setSyncJobs((current) => [...current, ...active.filter((job) => !current.some((item) => item.jobId === job.jobId))]);
+      setSyncResults((current) => ({ ...Object.fromEntries(active.map((job) =>
+        [job.supplyId, { status: job.status, message: "", progress: "Проверяем состояние задачи" }])), ...current }));
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
+  async function syncSupply(supplyId: string) {
+    updateSyncResult(supplyId, { status: "starting", message: "", progress: "Отправляем запрос" });
+    try {
+      const result = asRecord(await requestJson("/api/supplies/sync", {
+        method: "POST", body: JSON.stringify({ supplyId }), signal: AbortSignal.timeout(15000),
+      }));
+      const job = asRecord(result?.item);
+      if (typeof job?.id !== "string") throw new Error("Сервис не подтвердил запуск синхронизации.");
+      const jobId = job.id;
+      setSyncJobs((jobs) => jobs.some((entry) => entry.jobId === jobId) ? jobs : [...jobs, { supplyId, jobId }]);
+      updateSyncResult(supplyId, { status: String(job.status), message: "", progress: "Задача принята" });
+    } catch (reason) {
+      updateSyncResult(supplyId, { status: "failed", message: reason instanceof Error ? reason.message : "Ошибка запуска синхронизации." });
+    }
+  }
+
+  function openSync(supply: JsonRecord) {
+    const id = getId(supply);
+    if (!id) return;
+    setSyncDialogSupply(supply);
+    const current = syncResults[id];
+    if (!syncJobs.some((job) => job.supplyId === id) && current?.status !== "starting") void syncSupply(id);
+  }
+
+  useEffect(() => {
+    if (!syncJobs.length) return;
+    let cancelled = false;
+    let polling = false;
+    async function poll() {
+      if (polling) return;
+      polling = true;
+      const results = await Promise.all(syncJobs.map(async (entry) => {
+        try {
+          const result = asRecord(await requestJson(`/api/supplies/sync?jobId=${encodeURIComponent(entry.jobId)}`, { signal: AbortSignal.timeout(12000) }));
+          return { ...entry, job: asRecord(result?.item) };
+        } catch {
+          return { ...entry, job: null };
+        }
+      }));
+      polling = false;
+      if (cancelled) return;
+      const finishedIds = new Set<string>();
+      for (const { supplyId, jobId, job } of results) {
+        if (!job) {
+          updateSyncResult(supplyId, { status: "checking", message: "Статус временно недоступен. Проверка повторится.", progress: "Проверяем связь" });
+          continue;
+        }
+        const summary = asRecord(job.summary);
+        const labels = asRecord(summary?.ozonSupplyLabels);
+        const counts = typeof summary?.progressCurrent === "number" && typeof summary.progressTotal === "number"
+          ? ` · ${summary.progressCurrent} из ${summary.progressTotal}` : "";
+        const status = String(job.status);
+        if (status === "completed" || status === "failed") {
+          finishedIds.add(jobId);
+          const error = typeof job.error === "string" ? job.error : "";
+          const found = typeof labels?.cargoesFound === "number" ? labels.cargoesFound : 0;
+          const ready = (typeof labels?.labelsSaved === "number" ? labels.labelsSaved : 0)
+            + (typeof labels?.labelsReused === "number" ? labels.labelsReused : 0);
+          updateSyncResult(supplyId, {
+            status: error ? "warning" : status,
+            message: error || (status === "failed" ? "Синхронизация завершилась с ошибкой." : `Грузоместа: ${found}. Этикетки готовы: ${ready} из ${found}.`),
+          });
+        } else {
+          updateSyncResult(supplyId, { status, message: "", progress: (typeof summary?.progress === "string" ? summary.progress : "Ожидает запуска") + counts });
+        }
+      }
+      if (finishedIds.size) {
+        setRefreshKey((value) => value + 1);
+        window.dispatchEvent(new Event(OZON_SYNC_COMPLETED_EVENT));
+        setSyncJobs((jobs) => jobs.filter(({ jobId }) => !finishedIds.has(jobId)));
+      }
+    }
+    void poll();
+    const timer = window.setInterval(() => void poll(), 3000);
+    return () => { cancelled = true; window.clearInterval(timer); };
+  }, [syncJobs]);
 
   useEffect(() => {
     let active = true;
@@ -266,13 +377,32 @@ export function SuppliesWorkspace() {
   return <>
     <ResourcePage refreshKey={refreshKey} beforeTable={<SupplyEntryForm products={products} productsLoading={productsLoading} productsLoadError={productsLoadError} onRetryProducts={() => setProductsLoadAttempt((attempt) => attempt + 1)} onSaved={() => setRefreshKey((value) => value + 1)} />} rowActions={(row) => {
       const label = `Изменить поставку ${String(row.note ?? "")}`.trim();
-      return <button type="button" className="icon-button supply-row-edit" aria-label={label} title={label} onClick={() => setEditingSupply(row)}><Pencil size={14} /></button>;
+      const id = getId(row);
+      const syncing = Boolean(id && (syncJobs.some((job) => job.supplyId === id) || ["starting", "queued", "running", "checking"].includes(syncResults[id]?.status ?? "")));
+      const lastSync = asRecord(row.lastSupplySync);
+      const syncFailed = lastSync?.status === "failed" || (typeof lastSync?.error === "string" && Boolean(lastSync.error));
+      return <>
+        {row.marketplace === "ozon" && id && <button type="button" className="icon-button" aria-label="Синхронизировать поставку с Ozon" title="Синхронизировать поставку с Ozon"
+          onClick={() => openSync(row)}><RefreshCw size={14} className={syncing ? "spin" : undefined} /></button>}
+        {row.marketplace === "ozon" && syncFailed && !syncing && <button type="button" className="button secondary small"
+          title={String(lastSync?.error ?? "Ошибка синхронизации")} onClick={() => setLabelsSupply(row)}>Сбой синхронизации</button>}
+        <button type="button" className="icon-button supply-row-edit" aria-label={label} title={label} onClick={() => setEditingSupply(row)}><Pencil size={14} /></button>
+      </>;
     }} config={{
     title: "Поставки на Ozon", eyebrow: "Перемещение товара",
     description: "Создавайте поставки вручную после оформления заявки в Ozon. Сервис не ждёт приёмки: складской остаток перемещается сразу.",
     collectionUrl: "/api/supplies", createUrl: "/api/supplies", hideCreate: true,
     fields: [], columns: [
-      { key: "suppliedAt", label: "Дата", kind: "date" }, { key: "marketplaceLabel", label: "Площадка" }, { key: "articles", label: "Артикулы", primary: true },
+      { key: "suppliedAt", label: "Дата", kind: "date" }, { key: "marketplaceLabel", label: "Площадка" },
+      { key: "ozonSupplyId", label: "№ поставки Ozon", kind: "identifier", render: (row) => {
+        const number = row.marketplace === "ozon" && typeof row.ozonSupplyId === "string" ? row.ozonSupplyId : "";
+        const orderId = typeof row.ozonOrderId === "string" && /^\d{1,20}$/.test(row.ozonOrderId) ? row.ozonOrderId : "";
+        if (!number) return "—";
+        return orderId
+          ? <a className="ozon-order-link" href={`https://seller.ozon.ru/app/supply/orders/${orderId}`} target="_blank" rel="noopener noreferrer" title="Открыть заявку в Ozon Seller">{number}</a>
+          : <span title="Ссылка появится после синхронизации поставки">{number}</span>;
+      } },
+      { key: "articles", label: "Артикулы", primary: true },
       { key: "shippingCost", label: "Доставка", kind: "money" },
       { key: "quantity", label: "Единиц", kind: "quantity" }, { key: "note", label: "Комментарий" },
       { key: "cargoLabels", label: "Грузоместа", value: (row) => row.cargoLabelCount, render: (row) => {
@@ -285,6 +415,31 @@ export function SuppliesWorkspace() {
     deleteUrl: (row: JsonRecord) => typeof row.id === "string" ? `/api/supplies?id=${encodeURIComponent(row.id)}` : null,
     emptyTitle: "Поставок пока нет", emptyDescription: "Создайте поставку после оформления заявки в Ozon. Она сразу переместит товар между вашими складами.",
   }} />
+    {syncDialogSupply && (() => {
+      const id = getId(syncDialogSupply);
+      const result = id ? syncResults[id] : undefined;
+      const active = !result || ["starting", "queued", "running", "checking"].includes(result.status);
+      return <div className="product-edit-backdrop">
+        <section className="panel product-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="supply-sync-title">
+          <div className="panel-head"><h2 id="supply-sync-title">Синхронизация поставки</h2>
+            <button type="button" className="icon-button" aria-label="Закрыть" onClick={() => setSyncDialogSupply(null)}><X size={15} /></button></div>
+          <div className="panel-body">
+            <p className="small-note">Ozon № {String(syncDialogSupply.ozonSupplyId ?? syncDialogSupply.note ?? "")}</p>
+            {active ? <div className="success-banner" role="status"><RefreshCw size={15} className="spin" />{result?.progress ?? "Проверяем состояние задачи"}</div>
+              : <div className={result?.status === "completed" ? "success-banner" : "error-banner"} role="status">{result?.message}</div>}
+            {active && result?.message && <p className="small-note" role="status">{result.message}</p>}
+            <div className="form-actions">
+              {!active && id && <button type="button" className="button secondary" onClick={() => {
+                setSyncDialogSupply(null);
+                setLabelsSupply({ ...syncDialogSupply, lastSupplySync: { status: result?.status, error: result?.status === "completed" ? null : result?.message } });
+              }}><Barcode size={14} />Грузоместа</button>}
+              {!active && result?.status !== "completed" && id && <button type="button" className="button" onClick={() => void syncSupply(id)}>Повторить</button>}
+              <button type="button" className="button secondary" onClick={() => setSyncDialogSupply(null)}>Закрыть</button>
+            </div>
+          </div>
+        </section>
+      </div>;
+    })()}
     {editingSupply && <SupplyEditDialog key={getId(editingSupply)} supply={editingSupply} products={products} onClose={() => setEditingSupply(null)} onSaved={() => { setEditingSupply(null); setRefreshKey((value) => value + 1); }} />}
     {labelsSupply && getId(labelsSupply) && <SupplyLabelsDialog key={getId(labelsSupply)} supply={labelsSupply} onClose={() => setLabelsSupply(null)} />}
   </>;

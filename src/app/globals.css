@@ -146,10 +146,12 @@ h2 { margin-bottom: 0; font-family: Manrope, sans-serif; font-size: 16px; letter
 .analytics-charts-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .analytics-chart-panel { min-width: 0; }
 .analytics-orders-panel { grid-column: 1 / -1; }
+.analytics-daily-profit-panel { grid-column: 1 / -1; }
 .analytics-product-profit-panel { grid-column: 1 / -1; }
 .analytics-added-cost-panel { grid-column: 1 / -1; }
 .analytics-buyout-panel { grid-column: 1 / -1; }
 .analytics-chart-body { padding-top: 12px; }
+.analytics-profit-grouping { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 10px; }
 .analytics-chart-total { display: flex; min-height: 22px; flex-wrap: wrap; align-items: baseline; gap: 8px 18px; color: var(--muted); font-size: 12px; }
 .analytics-chart-total b { color: var(--ink); font-size: 13px; font-weight: 800; }
 .analytics-chart-total.positive b { color: var(--green-dark); }
@@ -602,6 +604,7 @@ tbody tr[aria-haspopup="dialog"]:focus-visible { outline: 2px solid rgba(23,139,
   .dashboard-trends-grid { grid-template-columns: 1fr; gap: 12px; }
   .analytics-charts-grid { grid-template-columns: 1fr; gap: 12px; }
   .analytics-orders-panel { grid-column: auto; }
+  .analytics-daily-profit-panel { grid-column: auto; }
   .analytics-product-profit-panel { grid-column: auto; }
   .analytics-buyout-panel { grid-column: auto; }
   .analytics-period-controls { align-items: stretch; flex-direction: column; }

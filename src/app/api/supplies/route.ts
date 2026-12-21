@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
-import { productLinks, products, supplies, supplyCargoLabels, supplyLines } from "@/db/schema";
+import { productLinks, products, supplies, supplyCargoLabels, supplyLines, syncJobs } from "@/db/schema";
 import { getAccountingSnapshot } from "@/domain/accounting-repository";
 import { reconcileOzonSupplyCosts } from "@/ozon/supply-cost-reconciliation";
 import { errorResponse, handleLocalGet, parseBody, requireAuthenticatedMutation } from "../_lib/http";
@@ -10,6 +10,7 @@ import { isoDate, positiveInteger } from "../_lib/validation";
 const supplySchema = z.object({
   suppliedAt: isoDate,
   marketplace: z.enum(["ozon", "wb", "avito", "other", "unknown"]).optional(),
+  ozonSupplyId: z.string().regex(/^\d{12,16}$/, "Укажи ID поставки Ozon из 12–16 цифр.").nullable().optional(),
   note: z.string().trim().max(2000).optional().default(""),
   lines: z.array(z.object({
     productId: z.string().uuid(),
@@ -25,12 +26,17 @@ function assertUniqueProductLines(lines: { productId: string }[]) {
 
 export async function GET(request: Request) {
   return handleLocalGet(request, async (userId) => {
-    const [headers, lines, catalog, cargoLabels] = await Promise.all([
+    const [headers, lines, catalog, cargoLabels, syncResults] = await Promise.all([
       db.select().from(supplies).where(eq(supplies.userId, userId)).orderBy(desc(supplies.suppliedAt), desc(supplies.createdAt)),
       db.select().from(supplyLines).where(eq(supplyLines.userId, userId)),
       db.select().from(products).where(eq(products.userId, userId)),
       db.select({ supplyId: supplyCargoLabels.supplyId, ready: sql<boolean>`${supplyCargoLabels.labelPng} IS NOT NULL` }).from(supplyCargoLabels).where(eq(supplyCargoLabels.userId, userId)),
+      db.selectDistinctOn([sql`${syncJobs.summary}->>'supplyId'`], {
+        supplyId: sql<string>`${syncJobs.summary}->>'supplyId'`, status: syncJobs.status, error: syncJobs.error, summary: syncJobs.summary,
+      }).from(syncJobs).where(and(eq(syncJobs.userId, userId), eq(syncJobs.kind, "supply")))
+        .orderBy(sql`${syncJobs.summary}->>'supplyId'`, desc(syncJobs.requestedAt)),
     ]);
+    const lastSyncBySupply = new Map(syncResults.map((job) => [job.supplyId, job]));
     const activeProductIds = new Set(catalog.filter((product) => !product.archived).map((product) => product.id));
     const visibleLines = lines.filter((line) => activeProductIds.has(line.productId));
     const productById = new Map(catalog.map((product) => [product.id, product]));
@@ -47,6 +53,7 @@ export async function GET(request: Request) {
       if (matching.length === 0) return [];
       return {
         ...supply,
+        lastSupplySync: lastSyncBySupply.get(supply.id) ?? null,
         cargoLabelCount: labelCounts.get(supply.id)?.total ?? 0,
         readyCargoLabelCount: labelCounts.get(supply.id)?.ready ?? 0,
         marketplaceLabel: marketplaceLabels[supply.marketplace] ?? marketplaceLabels.unknown,
@@ -79,6 +86,7 @@ export async function POST(request: Request) {
         suppliedAt: body.suppliedAt,
         shippingCost: "0",
         marketplace: body.marketplace ?? "ozon",
+        ozonSupplyId: (body.marketplace ?? "ozon") === "ozon" ? body.ozonSupplyId ?? null : null,
         note: body.note,
       }).returning();
       await tx.insert(supplyLines).values(body.lines.map((line) => ({
@@ -114,11 +122,19 @@ export async function PATCH(request: Request) {
         purchaseUnitCostSnapshot: line.purchaseUnitCostSnapshot,
         landedUnitCostSnapshot: line.landedUnitCostSnapshot,
       }]));
+      const marketplace = body.marketplace ?? previous.marketplace;
+      const ozonSupplyId = marketplace === "ozon"
+        ? (body.ozonSupplyId === undefined ? previous.ozonSupplyId : body.ozonSupplyId)
+        : null;
+      if (ozonSupplyId !== previous.ozonSupplyId) {
+        await tx.delete(supplyCargoLabels).where(and(eq(supplyCargoLabels.userId, userId), eq(supplyCargoLabels.supplyId, supplyId)));
+      }
       const [updated] = await tx.update(supplies).set({
         suppliedAt: body.suppliedAt,
         marketplace: body.marketplace ?? previous.marketplace,
-        shippingCost: (body.marketplace ?? previous.marketplace) === "ozon" ? previous.shippingCost : "0",
-        ozonSupplyId: (body.marketplace ?? previous.marketplace) === "ozon" ? previous.ozonSupplyId : null,
+        shippingCost: marketplace === "ozon" && ozonSupplyId === previous.ozonSupplyId ? previous.shippingCost : "0",
+        ozonSupplyId,
+        ozonOrderId: ozonSupplyId === previous.ozonSupplyId ? previous.ozonOrderId : null,
         note: body.note,
       }).where(and(eq(supplies.id, supplyId), eq(supplies.userId, userId))).returning();
       await tx.delete(supplyLines).where(and(eq(supplyLines.supplyId, supplyId), eq(supplyLines.userId, userId)));

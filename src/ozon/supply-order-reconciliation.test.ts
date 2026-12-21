@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { matchesOzonSupplyToLocalRecord } from "./supply-order-reconciliation";
+import { buildOzonSupplyOrderLinks, matchesOzonSupplyToLocalRecord } from "./supply-order-reconciliation";
+
+describe("buildOzonSupplyOrderLinks", () => {
+  it("maps supply IDs to the distinct order ID used by Seller links", () => {
+    expect([...buildOzonSupplyOrderLinks([{ order_id: 138283555, supplies: [{ supply_id: "2000072717579" }] }])])
+      .toEqual([["2000072717579", "138283555"]]);
+  });
+
+  it("skips missing or ambiguous order IDs", () => {
+    expect([...buildOzonSupplyOrderLinks([
+      { order_id: 1, supplies: [{ supply_id: "2000072717579" }] },
+      { order_id: 2, supplies: [{ supply_id: "2000072717579" }, { supply_id: "2000072717580" }] },
+      { supplies: [{ supply_id: "2000072717581" }] },
+    ])]).toEqual([["2000072717580", "2"]]);
+  });
+});
 
 describe("matchesOzonSupplyToLocalRecord", () => {
   it("matches a four digit supply reference when the Ozon SKU also matches", () => {

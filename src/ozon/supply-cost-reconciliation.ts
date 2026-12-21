@@ -51,7 +51,7 @@ function supplyMatchesCharge(supply: SupplyRecord, charge: OzonSupplyCharge) {
   return Boolean(post && charge.unitNumber.endsWith(post) && skusMatch(supply.ozonSkus, charge.relatedSkus));
 }
 
-export async function reconcileOzonSupplyCosts(userId: string) {
+export async function reconcileOzonSupplyCosts(userId: string, onlySupplyId?: string) {
   const [headerRows, lineRows, chargeRows] = await Promise.all([
     db.select({ id: supplies.id, note: supplies.note, marketplace: supplies.marketplace, ozonSupplyId: supplies.ozonSupplyId, sourceKey: supplies.sourceKey }).from(supplies).where(eq(supplies.userId, userId)),
     db.select({ supplyId: supplyLines.supplyId, ozonSku: productLinks.ozonSku })
@@ -113,6 +113,7 @@ export async function reconcileOzonSupplyCosts(userId: string) {
   let matched = 0;
   await db.transaction(async (tx) => {
     for (const [supplyId, unitNumbers] of unitNumbersBySupply) {
+      if (onlySupplyId && supplyId !== onlySupplyId) continue;
       if (unitNumbers.length !== 1) {
         ambiguous += 1;
         continue;
@@ -127,6 +128,7 @@ export async function reconcileOzonSupplyCosts(userId: string) {
     }
 
     for (const supply of headerRows) {
+      if (onlySupplyId && supply.id !== onlySupplyId) continue;
       if (supply.marketplace !== "unknown") continue;
       const inferredMarketplace = platformFromNote(supply.note) ?? (supply.sourceKey === null ? "ozon" : null);
       if (!inferredMarketplace) continue;

@@ -17,6 +17,7 @@ export async function GET(request: Request) {
       bundleId: supplyCargoLabels.bundleId,
       ready: sql<boolean>`${supplyCargoLabels.labelPng} IS NOT NULL`,
       needsRetry: sql<boolean>`${supplyCargoLabels.labelError} <> ''`,
+      error: supplyCargoLabels.labelError,
     }).from(supplyCargoLabels).where(and(eq(supplyCargoLabels.supplyId, supplyId), eq(supplyCargoLabels.userId, userId)));
     return { items: labels.map((label) => ({
       ...label,
